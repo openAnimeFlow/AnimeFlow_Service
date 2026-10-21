@@ -1,7 +1,6 @@
 # IDEA project settings: only keep stable, project-level configuration.
 /*
 !/.gitignore
-!/compiler.xml
 !/encodings.xml
 !/inspectionProfiles/
 !/inspectionProfiles/Project_Default.xml
