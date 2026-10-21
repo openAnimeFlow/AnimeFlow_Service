@@ -5,6 +5,7 @@ import com.ligg.common.statuenum.ResponseCode;
 import com.ligg.common.vo.dandanplay.DandanplayBangumiDetailVo;
 import com.ligg.common.vo.dandanplay.DandanplayCommentVo;
 import com.ligg.common.vo.dandanplay.DandanplayEpisodeVo;
+import com.ligg.common.vo.dandanplay.DandanplaySearchEpisodesVo;
 import com.ligg.common.vo.dandanplay.DandanplaySearchVo;
 import com.ligg.common.response.Result;
 import com.ligg.flowclient.service.DanmakuService;
@@ -60,7 +61,7 @@ public class DanmakuController {
     }
 
     @GetMapping("/search/episodes")
-    public Result<DandanplaySearchVo> searchEpisodes(
+    public Result<DandanplaySearchEpisodesVo> searchEpisodes(
             @RequestParam @NotNull @Size(min = 2, message = "anime 长度不能小于 2") String anime,
             @RequestParam(defaultValue = "true") Boolean v2) {
         return Result.success(ResponseCode.SUCCESS, dandanplayClient.searchEpisodes(anime, v2));

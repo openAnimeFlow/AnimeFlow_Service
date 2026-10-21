@@ -9,20 +9,26 @@ import com.ligg.common.apipath.DandanPlayApiPath;
 import com.ligg.common.vo.dandanplay.DandanplayBangumiDetailVo;
 import com.ligg.common.vo.dandanplay.DandanplayCommentVo;
 import com.ligg.common.vo.dandanplay.DandanplayEpisodeVo;
+import com.ligg.common.vo.dandanplay.DandanplaySearchEpisodesVo;
 import com.ligg.common.vo.dandanplay.DandanplaySearchVo;
-import jakarta.validation.constraints.NotNull;
 import lombok.extern.slf4j.Slf4j;
+import org.jspecify.annotations.NullMarked;
+import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.reactive.function.client.WebClient;
+import reactor.core.publisher.Mono;
 
 import java.time.Duration;
+import java.util.List;
+import java.util.concurrent.TimeoutException;
 
 @Slf4j
 @Validated
 @Service
+@NullMarked
+@SuppressWarnings("SpellCheckingInspection")
 public class DandanplayClientImpl implements DandanplayClient {
 
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(15);
@@ -35,8 +41,8 @@ public class DandanplayClientImpl implements DandanplayClient {
     }
 
     @Override
-    public DandanplayCommentVo getDanmaku(int episodeId, Boolean withRelated, int chConvert) {
-        ResponseEntity<DandanplayCommentVo> response = dandanPlayClient.get()
+    public @Nullable DandanplayCommentVo getDanmaku(int episodeId, @Nullable Boolean withRelated, int chConvert) {
+        return dandanPlayClient.get()
                 .uri(uriBuilder -> {
                     var b = uriBuilder.path(DandanPlayApiPath.DANDAN_API_COMMENT + episodeId)
                             .queryParam("chConvert", chConvert)
@@ -47,14 +53,20 @@ public class DandanplayClientImpl implements DandanplayClient {
                     return b.build();
                 })
                 .retrieve()
-                .toEntity(DandanplayCommentVo.class)
-                .block(REQUEST_TIMEOUT);
-        return response.getBody();
+                .bodyToMono(DandanplayCommentVo.class)
+                .timeout(REQUEST_TIMEOUT)
+                .onErrorResume(TimeoutException.class, _ -> {
+                    // 只对下载超时降级。
+                    log.warn("弹弹play弹幕下载超时，返回空的远程弹幕: episodeId={}, timeout={}s",
+                            episodeId, REQUEST_TIMEOUT.toSeconds());
+                    return Mono.just(new DandanplayCommentVo(0, List.of()));
+                })
+                .block();
     }
 
     @Override
-    public DandanplaySearchVo searchAnimes(String keyword, Integer type) {
-        ResponseEntity<DandanplaySearchVo> response = dandanPlayClient.get()
+    public @Nullable DandanplaySearchVo searchAnimes(String keyword, @Nullable Integer type) {
+        return dandanPlayClient.get()
                 .uri(uriBuilder -> {
                     var b = uriBuilder.path(DandanPlayApiPath.DANDAN_API_SEARCH_ANIME)
                             .queryParam("keyword", keyword);
@@ -64,42 +76,38 @@ public class DandanplayClientImpl implements DandanplayClient {
                     return b.build();
                 })
                 .retrieve()
-                .toEntity(DandanplaySearchVo.class)
+                .bodyToMono(DandanplaySearchVo.class)
                 .block(REQUEST_TIMEOUT);
-        return response.getBody();
     }
 
     @Override
-    public DandanplaySearchVo searchEpisodes(String anime, Boolean v2) {
-        ResponseEntity<DandanplaySearchVo> response = dandanPlayClient.get()
+    public @Nullable DandanplaySearchEpisodesVo searchEpisodes(String anime, @Nullable Boolean v2) {
+        return dandanPlayClient.get()
                 .uri(uriBuilder -> uriBuilder
                         .path(DandanPlayApiPath.DANDAN_API_SEARCH_EPISODES)
                         .queryParam("anime", anime)
                         .queryParam("v2", v2 == null || v2)
                         .build())
                 .retrieve()
-                .toEntity(DandanplaySearchVo.class)
+                .bodyToMono(DandanplaySearchEpisodesVo.class)
                 .block(REQUEST_TIMEOUT);
-        return response.getBody();
     }
 
     @Override
-    public DandanplayBangumiDetailVo getBangumiDetail(@NotNull int bangumiId) {
-        ResponseEntity<DandanplayBangumiDetailVo> response = dandanPlayClient.get()
+    public @Nullable DandanplayBangumiDetailVo getBangumiDetail(int bangumiId) {
+        return dandanPlayClient.get()
                 .uri(uriBuilder -> uriBuilder.path(DandanPlayApiPath.DANDAN_API_ELEMENT + '/' + bangumiId).build())
                 .retrieve()
-                .toEntity(DandanplayBangumiDetailVo.class)
+                .bodyToMono(DandanplayBangumiDetailVo.class)
                 .block(REQUEST_TIMEOUT);
-        return response.getBody();
     }
 
     @Override
-    public DandanplayEpisodeVo getBangumiDetailByBangumiId(@NotNull int bangumiId) {
-        ResponseEntity<DandanplayEpisodeVo> response = dandanPlayClient.get()
+    public @Nullable DandanplayEpisodeVo getBangumiDetailByBangumiId(int bangumiId) {
+        return dandanPlayClient.get()
                 .uri(uriBuilder -> uriBuilder.path(DandanPlayApiPath.DANDAN_API_ELEMENT_BY_BANGUMI_ID + '/' + bangumiId).build())
                 .retrieve()
-                .toEntity(DandanplayEpisodeVo.class)
+                .bodyToMono(DandanplayEpisodeVo.class)
                 .block(REQUEST_TIMEOUT);
-        return response.getBody();
     }
 }

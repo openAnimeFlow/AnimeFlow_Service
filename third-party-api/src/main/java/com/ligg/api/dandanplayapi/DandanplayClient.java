@@ -6,6 +6,9 @@ package com.ligg.api.dandanplayapi;
 
 import com.ligg.common.vo.dandanplay.DandanplayBangumiDetailVo;
 import com.ligg.common.vo.dandanplay.DandanplayEpisodeVo;
+import com.ligg.common.vo.dandanplay.DandanplaySearchEpisodesVo;
+import org.jspecify.annotations.NullMarked;
+import org.jspecify.annotations.Nullable;
 import org.springframework.validation.annotation.Validated;
 
 import com.ligg.common.vo.dandanplay.DandanplayCommentVo;
@@ -14,6 +17,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
 @Validated
+@NullMarked
 public interface DandanplayClient {
 
     /**
@@ -24,12 +28,13 @@ public interface DandanplayClient {
      * @param chConvert   是否转换为中文
      * @return 弹幕列表
      */
-    DandanplayCommentVo getDanmaku(int episodeId, Boolean withRelated, int chConvert);
+    @Nullable DandanplayCommentVo getDanmaku(int episodeId, @Nullable Boolean withRelated, int chConvert);
 
     /**
      * 弹弹play搜索番剧
      */
-    DandanplaySearchVo searchAnimes(@NotNull @Size(min = 2, message = "keyword 长度不能小于 2") String keyword, Integer type);
+    @Nullable DandanplaySearchVo searchAnimes(@NotNull @Size(min = 2, message = "keyword 长度不能小于 2") String keyword,
+                                            @Nullable Integer type);
 
     /**
      * 调用弹弹play新版剧集搜索接口。
@@ -37,16 +42,16 @@ public interface DandanplayClient {
      * @param anime 动漫搜索关键词
      * @param v2    是否启用新版搜索引擎
      */
-    DandanplaySearchVo searchEpisodes(@NotNull @Size(min = 2, message = "anime 长度不能小于 2") String anime,
-                                      Boolean v2);
+    @Nullable DandanplaySearchEpisodesVo searchEpisodes(@NotNull @Size(min = 2, message = "anime 长度不能小于 2") String anime,
+                                                      @Nullable Boolean v2);
 
     /**
      * 获取番剧元素
      */
-    DandanplayBangumiDetailVo getBangumiDetail(@NotNull int bangumiId);
+    @Nullable DandanplayBangumiDetailVo getBangumiDetail(int bangumiId);
 
     /**
      * 获取番剧元素(根据bangumiId)
      */
-    DandanplayEpisodeVo getBangumiDetailByBangumiId(@NotNull int bangumiId);
+    @Nullable DandanplayEpisodeVo getBangumiDetailByBangumiId(int bangumiId);
 }
