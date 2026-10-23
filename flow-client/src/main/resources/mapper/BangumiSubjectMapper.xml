@@ -182,6 +182,7 @@
                 and idx.meta_tags_text like concat('%', #{metaTag}, '%')
             </foreach>
         </if>
+        <!-- 入选必须匹配条目 ID、标题或别名；ngram 全文得分仅用于排序，避免标签或碎片词扩大结果集。 -->
         and (
             <if test="exactSubjectId != null">
                 idx.subject_id = #{exactSubjectId}
@@ -197,10 +198,6 @@
                 or <include refid="compactText"><property name="column" value="idx.name"/></include> like concat('%', #{anchorKeyword}, '%')
                 or <include refid="compactText"><property name="column" value="idx.name_cn"/></include> like concat('%', #{anchorKeyword}, '%')
                 or <include refid="compactText"><property name="column" value="idx.aliases"/></include> like concat('%', #{anchorKeyword}, '%')
-            </if>
-            <if test="!anchoredTitleSearch">
-                or match(idx.name, idx.name_cn, idx.aliases, idx.tags_text, idx.meta_tags_text, idx.search_text)
-                   against(#{keyword} in natural language mode)
             </if>
         )
     </sql>
