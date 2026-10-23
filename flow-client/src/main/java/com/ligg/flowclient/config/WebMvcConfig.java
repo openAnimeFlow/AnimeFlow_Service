@@ -2,6 +2,7 @@ package com.ligg.flowclient.config;
 
 import com.ligg.common.thirdparty.bangumi.enums.SubjectBrowseSort;
 import com.ligg.common.thirdparty.bangumi.enums.SubjectSearchSort;
+import com.ligg.common.thirdparty.bangumi.enums.WallpaperSort;
 import com.ligg.flowclient.module.enums.CollectionSort;
 import com.ligg.flowclient.interceptor.ApiSignatureInterceptor;
 import com.ligg.flowclient.interceptor.AuthorizationInterceptor;
@@ -77,5 +78,6 @@ public class WebMvcConfig implements WebMvcConfigurer {
         registry.addConverter(String.class, CollectionSort.class, CollectionSort::fromValue);
         registry.addConverter(String.class, SubjectBrowseSort.class, SubjectBrowseSort::fromValue);
         registry.addConverter(String.class, SubjectSearchSort.class, SubjectSearchSort::fromValue);
+        registry.addConverter(String.class, WallpaperSort.class, WallpaperSort::fromValue);
     }
 }

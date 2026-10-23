@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ligg.flowclient.mapper.BangumiSubjectBackdropCacheMapper">
+    <sql id="wallpaperSubjectsFromWhere">
+        from bangumi_subject_backdrop_cache c
+        join bangumi_subject s on s.id = c.subject_id
+        where s.type = 2
+          and s.nsfw = 0
+          and json_type(c.backdrops) = 'ARRAY'
+          and json_length(c.backdrops) > 0
+    </sql>
+
+    <select id="countWallpaperSubjects" resultType="long">
+        select count(*)
+        <include refid="wallpaperSubjectsFromWhere"/>
+    </select>
+
+    <select id="selectWallpaperSubjects" resultType="com.ligg.flowclient.module.dto.SubjectWallpaperRow">
+        select s.id as subject_id,
+               s.name,
+               s.name_cn,
+               s.`rank`,
+               s.`date`,
+               c.backdrops,
+               c.logos,
+               c.posters
+        <include refid="wallpaperSubjectsFromWhere"/>
+        order by
+        <choose>
+            <when test="sort == 'rank'">
+                case when s.`rank` is null or s.`rank` &lt;= 0 then 1 else 0 end asc,
+                case when s.`rank` > 0 then s.`rank` end asc,
+            </when>
+            <when test="sort == 'collects'">
+                (coalesce(cast(json_unquote(json_extract(s.favorite, '$.wish')) as unsigned), 0)
+                 + coalesce(cast(json_unquote(json_extract(s.favorite, '$.done')) as unsigned), 0)
+                 + coalesce(cast(json_unquote(json_extract(s.favorite, '$.doing')) as unsigned), 0)
+                 + coalesce(cast(json_unquote(json_extract(s.favorite, '$.on_hold')) as unsigned), 0)
+                 + coalesce(cast(json_unquote(json_extract(s.favorite, '$.dropped')) as unsigned), 0)) desc,
+            </when>
+            <when test="sort == 'date'">
+                (nullif(s.`date`, '') is null) asc,
+                s.`date` desc,
+            </when>
+            <otherwise>
+                coalesce(cast(json_unquote(json_extract(s.favorite, '$.doing')) as unsigned), 0) desc,
+                coalesce(cast(json_unquote(json_extract(s.favorite, '$.done')) as unsigned), 0) desc,
+            </otherwise>
+        </choose>
+        s.id asc
+        limit #{limit} offset #{offset}
+    </select>
+</mapper>
