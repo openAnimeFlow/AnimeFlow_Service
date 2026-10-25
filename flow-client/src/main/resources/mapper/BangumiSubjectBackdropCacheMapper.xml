@@ -1,14 +1,96 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.ligg.flowclient.mapper.BangumiSubjectBackdropCacheMapper">
-    <sql id="wallpaperSubjectsFromWhere">
-        from bangumi_subject_backdrop_cache c
-        join bangumi_subject s on s.id = c.subject_id
+    <sql id="wallpaperSubjectsWhere">
         where s.type = 2
           and s.nsfw = 0
           and json_type(c.backdrops) = 'ARRAY'
           and json_length(c.backdrops) > 0
     </sql>
+
+    <sql id="wallpaperSubjectsFromWhere">
+        from bangumi_subject_backdrop_cache c
+        join bangumi_subject s on s.id = c.subject_id
+        <include refid="wallpaperSubjectsWhere"/>
+    </sql>
+
+    <sql id="recommendedWallpaperBaseFromWhere">
+        <include refid="wallpaperSubjectsFromWhere"/>
+          and s.id != #{subjectId}
+          and exists (select 1 from bangumi_subject source where source.id = #{subjectId})
+    </sql>
+
+    <sql id="hasWallpaperRelation">
+        (exists (
+            select 1 from bangumi_subject_relation r
+            where r.subject_id = #{subjectId} and r.related_subject_id = s.id
+        ) or exists (
+            select 1 from bangumi_subject_relation r
+            where r.related_subject_id = #{subjectId} and r.subject_id = s.id
+        ))
+    </sql>
+
+    <!-- 按候选番剧主键读取标签，只在有壁纸的候选范围内匹配。 -->
+    <sql id="matchingWallpaperTagsFromWhere">
+        from bangumi_subject_tag matched
+        join bangumi_subject_tag target
+          on target.subject_id = #{subjectId}
+         and target.tag_type = matched.tag_type
+         and target.tag_name = matched.tag_name
+        where matched.subject_id = s.id
+          and matched.tag_type in (1, 2)
+    </sql>
+
+    <sql id="recommendedWallpaperOrder">
+        candidate.is_related desc,
+        candidate.tag_score desc,
+        coalesce(candidate.score, 0) desc,
+        case when candidate.`rank` is null or candidate.`rank` &lt;= 0 then 1 else 0 end,
+        candidate.`rank` asc,
+        candidate.subject_id asc
+    </sql>
+
+    <!-- 统计只判断是否匹配，不计算分数，也不物化图片 JSON。 -->
+    <select id="countRecommendedWallpaperSubjects" resultType="long">
+        select count(*)
+        <include refid="recommendedWallpaperBaseFromWhere"/>
+          and (
+              <include refid="hasWallpaperRelation"/>
+              or exists (select 1 <include refid="matchingWallpaperTagsFromWhere"/>)
+          )
+    </select>
+
+    <select id="selectRecommendedWallpaperSubjects" resultType="com.ligg.flowclient.module.dto.SubjectWallpaperRow">
+        select candidate.subject_id,
+               s.name,
+               s.name_cn,
+               candidate.`rank`,
+               s.`date`,
+               c.backdrops,
+               c.logos,
+               c.posters
+        from (
+            select candidate.*
+            from (
+                select s.id as subject_id,
+                       s.`rank`,
+                       s.score,
+                       <include refid="hasWallpaperRelation"/> as is_related,
+                       coalesce((
+                           select sum(case when matched.tag_type = 1 then 10 else 6 end)
+                           <include refid="matchingWallpaperTagsFromWhere"/>
+                       ), 0) as tag_score
+                <include refid="recommendedWallpaperBaseFromWhere"/>
+            ) candidate
+            where candidate.is_related = 1 or candidate.tag_score > 0
+            order by <include refid="recommendedWallpaperOrder"/>
+            limit #{limit} offset #{offset}
+        ) candidate
+        <!-- 仅对当前页读取图片，避免把所有候选的图片 JSON 带入临时表和排序。 -->
+        join bangumi_subject s on s.id = candidate.subject_id
+        join bangumi_subject_backdrop_cache c on c.subject_id = candidate.subject_id
+        order by <include refid="recommendedWallpaperOrder"/>
+    </select>
 
     <select id="countWallpaperSubjects" resultType="long">
         select count(*)

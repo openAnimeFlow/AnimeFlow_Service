@@ -1,5 +1,6 @@
 package com.ligg.flowclient.service;
 
+import com.ligg.common.response.PageResponse;
 import com.ligg.common.thirdparty.bangumi.enums.WallpaperSort;
 import com.ligg.common.utils.Utils;
 import com.ligg.common.vo.bangumi.SubjectWallpapersVo;
@@ -23,23 +24,30 @@ public class SubjectWallpaperService {
     private final ObjectMapper objectMapper;
 
     /** 只读取已缓存的图片 */
-    public SubjectWallpapersVo getWallpapers(WallpaperSort sort, int page, int pageSize) {
+    public PageResponse<SubjectWallpapersVo> getWallpapers(WallpaperSort sort, int page, int pageSize) {
         long total = backdropCacheMapper.countWallpaperSubjects();
         long offset = (page - 1L) * pageSize;
         List<SubjectWallpaperRow> rows = offset >= total ? List.of()
                 : backdropCacheMapper.selectWallpaperSubjects(sort.getValue(), pageSize, offset);
 
-        SubjectWallpapersVo vo = new SubjectWallpapersVo();
-        vo.setData(rows.stream().map(this::toItem).toList());
-        vo.setPage(page);
-        vo.setPageSize(pageSize);
-        vo.setTotal(total);
-        vo.setTotalPages(total / pageSize + (total % pageSize == 0 ? 0 : 1));
-        return vo;
+        return toPage(rows, page, total);
     }
 
-    private SubjectWallpapersVo.Item toItem(SubjectWallpaperRow row) {
-        SubjectWallpapersVo.Item item = new SubjectWallpapersVo.Item();
+    /** 只推荐直接关联或标签相似且有缓存壁纸的番剧；目标不存在时返回空分页。 */
+    public PageResponse<SubjectWallpapersVo> getRecommendedWallpapers(int subjectId, int page, int pageSize) {
+        long total = backdropCacheMapper.countRecommendedWallpaperSubjects(subjectId);
+        long offset = (page - 1L) * pageSize;
+        List<SubjectWallpaperRow> rows = offset >= total ? List.of()
+                : backdropCacheMapper.selectRecommendedWallpaperSubjects(subjectId, pageSize, offset);
+        return toPage(rows, page, total);
+    }
+
+    private PageResponse<SubjectWallpapersVo> toPage(List<SubjectWallpaperRow> rows, int page, long total) {
+        return new PageResponse<>(rows.stream().map(this::toItem).toList(), page, total);
+    }
+
+    private SubjectWallpapersVo toItem(SubjectWallpaperRow row) {
+        SubjectWallpapersVo item = new SubjectWallpapersVo();
         item.setSubjectId(row.getSubjectId());
         item.setName(row.getName());
         item.setNameCn(row.getNameCn() == null ? "" : row.getNameCn());
