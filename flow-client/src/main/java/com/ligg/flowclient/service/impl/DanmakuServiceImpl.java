@@ -15,14 +15,18 @@ import com.ligg.flowclient.service.DanmakuService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 import org.springframework.beans.BeanUtils;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
+import java.util.TreeMap;
 
 @Service
 @RequiredArgsConstructor
@@ -36,38 +40,71 @@ public class DanmakuServiceImpl extends ServiceImpl<DanmakuMapper, DanmakuEntity
     @Override
     public @NonNull DandanplayCommentVo getDandanplayDanmaku(int subjectId, int episodeId,
                                                             @NonNull Boolean withRelated, int chConvert) {
-        Integer episodeNumber = episodeMapper.selectEpisodeNumber(subjectId, episodeId);
+        List<BangumiEpisodeEntity> localEpisodes = episodeMapper.selectMainEpisodes(subjectId);
+        BangumiEpisodeEntity target = localEpisodes.stream()
+                .filter(episode -> Integer.valueOf(episodeId).equals(episode.getId()))
+                .findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("剧集不存在、不属于当前条目或不是正片"));
+        Integer episodeNumber = target.getSort();
         if (episodeNumber == null || episodeNumber <= 0) {
-            throw new IllegalArgumentException("剧集不存在、不属于当前条目或不是正片");
+            throw new IllegalArgumentException("正片集号无效");
         }
         DandanplayEpisodeVo detail = dandanplayClient.getBangumiDetailByBangumiId(subjectId);
         if (detail == null || !detail.success() || detail.bangumi() == null
                 || detail.bangumi().episodes() == null) {
             return new DandanplayCommentVo(0, List.of());
         }
-        List<Integer> matches = detail.bangumi().episodes().stream()
-                .filter(episode -> episode != null && episode.episodeId() > 0
-                        && matchesEpisodeNumber(episode, episodeNumber))
-                .map(DandanplayDetailVo.EpisodeVo::episodeId)
-                .distinct()
-                .toList();
-        if (matches.size() != 1) {
-            log.info("无法唯一匹配弹弹play正片, subjectId={}, episodeId={}, episodeNumber={}, matches={}",
-                    subjectId, episodeId, episodeNumber, matches.size());
+        TreeMap<Integer, Set<Integer>> remoteEpisodes = indexMainEpisodes(detail.bangumi().episodes());
+        List<Integer> localNumbers = localEpisodes.stream().map(BangumiEpisodeEntity::getSort).toList();
+        Integer remoteEpisodeId = resolveEpisodeId(localNumbers, episodeNumber, remoteEpisodes);
+        if (remoteEpisodeId == null) {
+            log.info("无法唯一匹配弹弹play正片, subjectId={}, episodeId={}, sort={}, localNumbers={}, remoteNumbers={}, candidates={}",
+                    subjectId, episodeId, episodeNumber, localNumbers, remoteEpisodes.keySet(),
+                    remoteEpisodes.getOrDefault(episodeNumber, Set.of()));
             return new DandanplayCommentVo(0, List.of());
         }
-        DandanplayCommentVo result = dandanplayClient.getDanmaku(matches.getFirst(), withRelated, chConvert);
+        DandanplayCommentVo result = dandanplayClient.getDanmaku(remoteEpisodeId, withRelated, chConvert);
         return result != null ? result : new DandanplayCommentVo(0, List.of());
     }
 
-    private boolean matchesEpisodeNumber(DandanplayDetailVo.EpisodeVo episode, int episodeNumber) {
-        if (episode.episodeNumber() == null) return false;
-        try {
-            return new BigDecimal(episode.episodeNumber().trim()).compareTo(BigDecimal.valueOf(episodeNumber)) == 0;
-        } catch (NumberFormatException e) {
-            // SP、OP、预告等非数字编号不参与正片匹配。
-            return false;
+    private static TreeMap<Integer, Set<Integer>> indexMainEpisodes(List<DandanplayDetailVo.EpisodeVo> episodes) {
+        TreeMap<Integer, Set<Integer>> result = new TreeMap<>();
+        for (var episode : episodes) {
+            if (episode == null || episode.episodeId() <= 0 || episode.episodeNumber() == null) continue;
+            try {
+                int number = new BigDecimal(episode.episodeNumber().trim()).intValueExact();
+                if (number > 0) {
+                    result.computeIfAbsent(number, ignored -> new HashSet<>()).add(episode.episodeId());
+                }
+            } catch (NumberFormatException | ArithmeticException e) {
+                // SP、OP、预告及小数集号不参与整数正片匹配；1.0 等写法仍可识别。
+            }
         }
+        return result;
+    }
+
+    private static @Nullable Integer resolveEpisodeId(List<Integer> localNumbers, int number,
+                                                       TreeMap<Integer, Set<Integer>> remoteEpisodes) {
+        if (localNumbers.stream().filter(n -> Integer.valueOf(number).equals(n)).count() != 1) return null;
+        List<Integer> remoteNumbers = new ArrayList<>(remoteEpisodes.keySet());
+        // 两边集数相同、编号连续且一方从 1 开始，才允许将分段内编号映射为累计编号。
+        // 先判断整段映射，避免 1..14 对 13..26 时把本地第 13 集误匹配到远端第 13 话。
+        boolean alignedSegment = localNumbers.size() > 1 && localNumbers.size() == remoteNumbers.size()
+                && isConsecutive(localNumbers) && isConsecutive(remoteNumbers)
+                && (localNumbers.getFirst() == 1 || remoteNumbers.getFirst() == 1)
+                && remoteEpisodes.values().stream().allMatch(ids -> ids.size() == 1)
+                && remoteEpisodes.values().stream().flatMap(Set::stream).distinct().count() == remoteNumbers.size();
+        int remoteNumber = alignedSegment ? remoteNumbers.get(localNumbers.indexOf(number)) : number;
+        Set<Integer> matches = remoteEpisodes.getOrDefault(remoteNumber, Set.of());
+        return matches.size() == 1 ? matches.iterator().next() : null;
+    }
+
+    private static boolean isConsecutive(List<Integer> numbers) {
+        if (numbers.isEmpty() || numbers.getFirst() == null || numbers.getFirst() <= 0) return false;
+        for (int i = 1; i < numbers.size(); i++) {
+            if (numbers.get(i) == null || (long) numbers.get(i) != (long) numbers.get(i - 1) + 1) return false;
+        }
+        return true;
     }
 
     @Override
