@@ -66,8 +66,8 @@ public class DanmakuV2Controller {
         }
     }
 
-    @PostMapping(version = "2")
     @DanmakuSendRateLimit
+    @PostMapping(version = "2")
     public Result<String> addDanmaku(
             @Valid @RequestBody DanmakuDto danmakuDto,
             @RequestAttribute(AuthorizationInterceptor.ACCESS_TOKEN_REQUEST_ATTRIBUTE) String accessToken) {

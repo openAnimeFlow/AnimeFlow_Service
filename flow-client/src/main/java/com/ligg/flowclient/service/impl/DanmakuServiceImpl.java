@@ -71,7 +71,7 @@ public class DanmakuServiceImpl extends ServiceImpl<DanmakuMapper, DanmakuEntity
     }
 
     @Override
-    public DandanplayCommentVo getDanmaku(int episodeId, Boolean withRelated, int chConvert) {
+    public @NonNull DandanplayCommentVo getDanmaku(int episodeId, Boolean withRelated, int chConvert) {
         DandanplayCommentVo upstream = dandanplayClient.getDanmaku(episodeId, withRelated, chConvert);
         List<DandanplayCommentVo.DanmakuVo> merged = new ArrayList<>(
                 upstream != null && upstream.comments() != null ? upstream.comments() : List.of());
