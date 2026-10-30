@@ -23,13 +23,13 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
 import java.time.Instant;
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.Comparator;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
 
 @Service
 @RequiredArgsConstructor
@@ -78,7 +78,7 @@ public class PresenceServiceImpl implements PresenceService {
                 dto.getPositionSeconds(),
                 now);
 
-        redisTemplate.opsForValue().set(recordKey, context, TTL_SECONDS, TimeUnit.SECONDS);
+        redisTemplate.opsForValue().set(recordKey, context, Duration.ofSeconds(TTL_SECONDS));
         stringRedisTemplate.opsForZSet().add(Constants.PRESENCE_DEVICES_KEY, presenceId, now);
         stringRedisTemplate.opsForZSet().add(Constants.PRESENCE_USERS_KEY, dedupeKey, now);
         updateSubjectIndexes(previous, context, now);
@@ -230,7 +230,9 @@ public class PresenceServiceImpl implements PresenceService {
             String devicesKey = subjectDevicesKey(current.getSubjectId());
             String usersKey = subjectUsersKey(current.getSubjectId());
             stringRedisTemplate.opsForZSet().add(devicesKey, current.getPresenceId(), now);
+            stringRedisTemplate.expire(devicesKey, Duration.ofSeconds(TTL_SECONDS));
             stringRedisTemplate.opsForZSet().add(usersKey, current.getDedupeKey(), now);
+            stringRedisTemplate.expire(usersKey, Duration.ofSeconds(TTL_SECONDS));
             stringRedisTemplate.opsForZSet().add(
                     Constants.PRESENCE_WATCHING_SUBJECTS_KEY,
                     String.valueOf(current.getSubjectId()), now);

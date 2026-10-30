@@ -23,6 +23,7 @@ import org.springframework.data.redis.core.script.DefaultRedisScript;
 import java.util.List;
 import java.util.HashSet;
 import java.util.Set;
+import java.time.Duration;
 import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -76,6 +77,8 @@ class PresenceServiceImplTest {
         service.heartbeat("presence-1", dto, null, false);
 
         verify(zset).add(eq(SUBJECT_DEVICES), eq("presence-1"), anyDouble());
+        verify(stringRedisTemplate).expire(SUBJECT_DEVICES, Duration.ofSeconds(180));
+        verify(stringRedisTemplate).expire(SUBJECT_USERS, Duration.ofSeconds(180));
         verify(zset).add(eq(Constants.PRESENCE_WATCHING_SUBJECTS_KEY), eq(String.valueOf(SUBJECT_ID)), anyDouble());
         verify(stringRedisTemplate).convertAndSend(
                 Constants.PRESENCE_CHANGED_CHANNEL, "changed");
