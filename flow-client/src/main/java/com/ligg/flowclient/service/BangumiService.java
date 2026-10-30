@@ -10,8 +10,12 @@ import com.ligg.common.vo.bangumi.SeasonCalendarVo;
 import com.ligg.common.vo.bangumi.SubjectDetailVo;
 import com.ligg.common.vo.bangumi.SubjectRelationsVo;
 import com.ligg.common.vo.bangumi.SubjectsVo;
+import com.ligg.common.vo.bangumi.TrendingSubjectsVo;
 
 public interface BangumiService {
+
+    /** 获取趋势条目。 */
+    TrendingSubjectsVo getTrendingSubjects(int type, int limit, int offset, boolean useImageCdn);
 
     /**
      * 获取条目浏览列表。
@@ -42,7 +46,7 @@ public interface BangumiService {
      * 搜索条目。请求参数兼容 Bangumi 搜索 API，实际读取本地搜索索引。
      *
      */
-    SubjectsDto searchSubjects(SearchSubjectsBody body, int limit, int offset, Long userId);
+    SubjectsDto searchSubjects(SearchSubjectsBody body, int limit, int offset, Long userId, boolean useImageCdn);
 
     /**
      * 获取关联条目
@@ -57,5 +61,5 @@ public interface BangumiService {
     /**
      * 获取指定季度的新番周表。
      */
-    SeasonCalendarVo getSeasonCalendar(boolean includeNsfw, int year, int month);
+    SeasonCalendarVo getSeasonCalendar(boolean includeNsfw, int year, int month, boolean useImageCdn);
 }

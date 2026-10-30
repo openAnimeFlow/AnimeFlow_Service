@@ -66,7 +66,8 @@ public class BangumiController {
             @Min(value = 1, message = "月份必须在 1-12 之间")
             @Max(value = 12, message = "月份必须在 1-12 之间")
             @QuarterMonth
-            Integer month) {
+            Integer month,
+            @RequestParam(name = "useImageCdn", defaultValue = "true") boolean useImageCdn) {
         if ((year == null) != (month == null)) {
             throw new IllegalArgumentException("year 和 month 必须同时传入");
         }
@@ -77,14 +78,14 @@ public class BangumiController {
                 : BangumiSeasonUtils.startMonthOf(now.getMonthValue());
         String monthPrefix = BangumiSeasonUtils.seasonMonthPrefix(targetYear, targetMonth);
         String cacheKey = BangumiConstants.BANGUMI_SEASON_CALENDAR_CACHE_KEY_PREFIX + ':'
-                + monthPrefix;
+                + monthPrefix + (useImageCdn ? "" : ":original");
         SeasonCalendarVo vo = cacheService.getOrLoad(
                 cacheKey,
                 SeasonCalendarVo.class,
                 BangumiConstants.BANGUMI_SEASON_CALENDAR_CACHE_TTL_SECONDS,
                 "获取季番周表超时，请稍后重试",
                 "获取季番周表被中断",
-                () -> bangumiService.getSeasonCalendar(false, targetYear, targetMonth),
+                () -> bangumiService.getSeasonCalendar(false, targetYear, targetMonth, useImageCdn),
                 () -> log.info("季番周表(命中缓存), cacheKey={}", cacheKey));
         return Result.success(ResponseCode.SUCCESS, vo);
     }
@@ -94,31 +95,22 @@ public class BangumiController {
      * 获取趋势条目。
      * 对应 Bangumi {@code GET /p1/trending/subjects}；前 10 页走缓存。
      *
-     * @param type   条目类型，默认 2（动画）
-     * @param limit  每页条数
-     * @param offset 偏移量
+     * @param type        条目类型，默认 2（动画）
+     * @param limit       每页条数
+     * @param offset      偏移量
+     * @param useImageCdn 是否转换图片 CDN，默认 true
      */
     @GetMapping("/trending/subjects")
     public Result<TrendingSubjectsVo> trendingSubjects(
             @RequestParam(defaultValue = "2") int type,
             @RequestParam(defaultValue = "20") int limit,
-            @RequestParam(defaultValue = "0") int offset) {
-        Supplier<TrendingSubjectsVo> loader = () -> {
-            TrendingSubjectsDto dto = bangumiClient.getTrendingSubjects(type, limit, offset);
-            if (dto.getData() != null) {
-                for (TrendingSubjectsDto.Item item : dto.getData()) {
-                    if (item == null || item.getSubject() == null) {
-                        continue;
-                    }
-                    Utils.applyWsrvCdnInPlace(item.getSubject().getImages());
-                }
-            }
-            TrendingSubjectsVo vo = new TrendingSubjectsVo();
-            BeanUtils.copyProperties(dto, vo);
-            return vo;
-        };
+            @RequestParam(defaultValue = "0") int offset,
+            @RequestParam(name = "useImageCdn", defaultValue = "true") boolean useImageCdn) {
+        Supplier<TrendingSubjectsVo> loader =
+                () -> bangumiService.getTrendingSubjects(type, limit, offset, useImageCdn);
         if (limit > 0 && offset / limit + 1 <= BangumiConstants.BANGUMI_TRENDING_MAX_CACHE_PAGE) {
-            String cacheKey = BangumiConstants.BANGUMI_TRENDING_CACHE_KEY_PREFIX + ':' + type + ':' + limit + ':' + offset;
+            String cacheKey = BangumiConstants.BANGUMI_TRENDING_CACHE_KEY_PREFIX + ':' + type + ':' + limit + ':' + offset
+                    + (useImageCdn ? "" : ":original");
             TrendingSubjectsVo vo = cacheService.getOrLoad(
                     cacheKey,
                     TrendingSubjectsVo.class,
@@ -137,6 +129,7 @@ public class BangumiController {
      *
      * @param limit       每页条数，1–100
      * @param offset      偏移量
+     * @param useImageCdn 是否转换图片 CDN，默认 true
      * @param body        搜索关键词与筛选条件
      * @param accessToken 从 Authorization 请求头解析的可选令牌
      */
@@ -144,11 +137,12 @@ public class BangumiController {
     public Result<SubjectsVo> searchSubjects(
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int limit,
             @RequestParam(defaultValue = "0") @Min(0) int offset,
+            @RequestParam(name = "useImageCdn", defaultValue = "true") boolean useImageCdn,
             @RequestBody @Valid SearchSubjectsBody body,
             @RequestAttribute(name = AuthorizationInterceptor.ACCESS_TOKEN_REQUEST_ATTRIBUTE, required = false)
             String accessToken) {
         Long userId = StringUtils.hasText(accessToken) ? jwtTokenService.validateAccessToken(accessToken) : null;
-        SubjectsDto dto = bangumiService.searchSubjects(body, limit, offset, userId);
+        SubjectsDto dto = bangumiService.searchSubjects(body, limit, offset, userId, useImageCdn);
         SubjectsVo vo = new SubjectsVo();
         BeanUtils.copyProperties(dto, vo);
         log.info("搜索条目 keyword={}, limit={}, offset={}, total={}",
@@ -178,10 +172,13 @@ public class BangumiController {
      * 对应 Bangumi {@code GET /p1/characters/{id}}，结果缓存 2 分钟。
      *
      * @param characterId Bangumi 角色 ID
+     * @param useImageCdn 是否转换图片 CDN，默认 true
      */
     @GetMapping("/characters/{characterId}")
-    public Result<CharacterDetailVo> characterDetail(@NotNull @PathVariable int characterId) {
-        String cacheKey = BangumiConstants.BANGUMI_CHARACTER_DETAIL_CACHE_KEY_PREFIX + ':' + characterId;
+    public Result<CharacterDetailVo> characterDetail(@NotNull @PathVariable int characterId,
+                                                     @RequestParam(name = "useImageCdn", defaultValue = "true") boolean useImageCdn) {
+        String cacheKey = BangumiConstants.BANGUMI_CHARACTER_DETAIL_CACHE_KEY_PREFIX + ':' + characterId
+                + (useImageCdn ? "" : ":original");
         CharacterDetailVo vo = cacheService.getOrLoad(
                 cacheKey,
                 CharacterDetailVo.class,
@@ -190,7 +187,9 @@ public class BangumiController {
                 "获取角色详情被中断",
                 () -> {
                     CharacterDetailDto dto = bangumiClient.getCharacter(characterId);
-                    Utils.applyWsrvCdnInPlace(dto.getImages());
+                    if (useImageCdn) {
+                        Utils.applyWsrvCdnInPlace(dto.getImages());
+                    }
                     CharacterDetailVo detailVo = new CharacterDetailVo();
                     BeanUtils.copyProperties(dto, detailVo);
                     return detailVo;
@@ -200,28 +199,32 @@ public class BangumiController {
     }
 
     /**
-     * 角色吐槽列表（含嵌套回复）。
+     * 角色吐槽列表
      * 对应 Bangumi {@code GET /p1/characters/{id}/comments}；前 2 页走缓存，缓存 1 分钟。
      *
      * @param characterId 角色 ID
      * @param limit       每页条数，默认 20
      * @param offset      偏移量，默认 0
+     * @param useImageCdn 是否转换头像 CDN，默认 true
      */
     @GetMapping("/characters/{characterId}/comments")
     public Result<CharacterCommentsVo> characterComments(
             @NotNull @PathVariable int characterId,
             @RequestParam(defaultValue = "20") int limit,
-            @RequestParam(defaultValue = "0") int offset) {
+            @RequestParam(defaultValue = "0") int offset,
+            @RequestParam(name = "useImageCdn", defaultValue = "true") boolean useImageCdn) {
         Supplier<CharacterCommentsVo> loader = () -> {
             CharacterCommentsDto dto = bangumiClient.getCharacterComments(characterId, limit, offset);
-            applyCharacterCommentAvatarCdn(dto.getData());
+            if (useImageCdn) {
+                applyCharacterCommentAvatarCdn(dto.getData());
+            }
             CharacterCommentsVo vo = new CharacterCommentsVo();
             BeanUtils.copyProperties(dto, vo);
             return vo;
         };
         if (limit > 0 && offset / limit + 1 <= BangumiConstants.BANGUMI_CHARACTER_COMMENTS_MAX_CACHE_PAGE) {
             String cacheKey = BangumiConstants.BANGUMI_CHARACTER_COMMENTS_CACHE_KEY_PREFIX + ':' + characterId
-                    + ':' + limit + ':' + offset;
+                    + ':' + limit + ':' + offset + (useImageCdn ? "" : ":original");
             CharacterCommentsVo vo = cacheService.getOrLoad(
                     cacheKey,
                     CharacterCommentsVo.class,
@@ -244,16 +247,18 @@ public class BangumiController {
      * @param subjectType 条目类型，默认 2（动画）
      * @param limit       每页条数，默认 20
      * @param offset      偏移量，默认 0
+     * @param useImageCdn 是否转换图片 CDN，默认 true
      */
     @GetMapping("/characters/{characterId}/casts")
     public Result<CharacterCastsVo> characterCasts(
             @NotNull @PathVariable int characterId,
             @RequestParam(defaultValue = "2") int subjectType,
             @RequestParam(defaultValue = "20") int limit,
-            @RequestParam(defaultValue = "0") int offset) {
+            @RequestParam(defaultValue = "0") int offset,
+            @RequestParam(name = "useImageCdn", defaultValue = "true") boolean useImageCdn) {
         Supplier<CharacterCastsVo> loader = () -> {
             CharacterCastsDto dto = bangumiClient.getCharacterCasts(characterId, limit, offset, subjectType);
-            if (dto.getData() != null) {
+            if (useImageCdn && dto.getData() != null) {
                 for (CharacterCastsDto.Item item : dto.getData()) {
                     if (item == null) {
                         continue;
@@ -276,7 +281,7 @@ public class BangumiController {
         };
         if (limit > 0 && offset / limit + 1 <= BangumiConstants.BANGUMI_CHARACTER_CASTS_MAX_CACHE_PAGE) {
             String cacheKey = BangumiConstants.BANGUMI_CHARACTER_CASTS_CACHE_KEY_PREFIX + ':' + characterId
-                    + ':' + subjectType + ':' + limit + ':' + offset;
+                    + ':' + subjectType + ':' + limit + ':' + offset + (useImageCdn ? "" : ":original");
             CharacterCastsVo vo = cacheService.getOrLoad(
                     cacheKey,
                     CharacterCastsVo.class,
@@ -292,15 +297,20 @@ public class BangumiController {
     }
 
     /**
-     * 章节评论列表（含嵌套回复）。
-     * 对应 Bangumi {@code GET /p1/episodes/{id}/comments}，用户头像走 CDN 替换。
+     * 章节评论列表。
+     * 对应 Bangumi {@code GET /p1/episodes/{id}/comments}。
      *
      * @param episodeId Bangumi 章节 ID
+     * @param useImageCdn 是否转换头像 CDN，默认 true
      */
     @GetMapping("/episodes/{episodeId}/comments")
-    public Result<List<EpisodeCommentDto>> episodeComments(@NotNull @PathVariable long episodeId) {
+    public Result<List<EpisodeCommentDto>> episodeComments(
+            @NotNull @PathVariable long episodeId,
+            @RequestParam(name = "useImageCdn", defaultValue = "true") boolean useImageCdn) {
         List<EpisodeCommentDto> comments = bangumiClient.getEpisodeComments(episodeId).getData();
-        applyEpisodeCommentAvatarCdn(comments);
+        if (useImageCdn) {
+            applyEpisodeCommentAvatarCdn(comments);
+        }
         return Result.success(ResponseCode.SUCCESS, comments);
     }
 

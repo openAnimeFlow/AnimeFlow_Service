@@ -113,12 +113,30 @@ class BangumiSeasonCalendarServiceTest {
         when(subjectMapper.selectSeasonEpisodes("2025-10")).thenReturn(List.of());
         mockImage();
 
-        SeasonCalendarVo vo = service().getSeasonCalendar(false, 2025, 10);
+        SeasonCalendarVo vo = service().getSeasonCalendar(false, 2025, 10, true);
 
         assertEquals(2025, vo.getYear());
         assertEquals(10, vo.getMonth());
         assertEquals("2025年10月新番", vo.getSeasonName());
         assertEquals(1, vo.getDays().get("3").size());
+    }
+
+    @Test
+    void imageCdnCanBeDisabled() {
+        SeasonSubjectRow row = row(7, "2025-10-01", "星期三", 8.5);
+        when(subjectMapper.selectSeasonSubjects("2025-10", 2, false)).thenReturn(List.of(row));
+        when(imageBackfillService.resolve(any(), anyInt(), isNull())).thenAnswer(invocation -> {
+            CoverImages images = new CoverImages();
+            images.setLarge("https://example.com/cover.jpg");
+            return images;
+        });
+
+        BangumiServiceImpl service = service();
+        assertEquals("https://example.com/cover.jpg", service.getSeasonCalendar(false, 2025, 10, false)
+                .getDays().get("3").get(0).getSubject().getImages().getLarge());
+        assertEquals("https://wsrv.nl/?url=https://example.com/cover.jpg",
+                service.getSeasonCalendar(false, 2025, 10, true)
+                        .getDays().get("3").get(0).getSubject().getImages().getLarge());
     }
 
     @Test
@@ -149,7 +167,8 @@ class BangumiSeasonCalendarServiceTest {
                 userBgmCollectionMapper,
                 userEpisodeWatchService,
                 episodeCoverBackfillService,
-                mock(BangumiOAuthTokenService.class));
+                mock(BangumiOAuthTokenService.class),
+                mock(com.ligg.api.bangumiapi.BangumiClient.class));
     }
 
     private static SeasonSubjectRow row(int id, String date, String weekday, double score) {

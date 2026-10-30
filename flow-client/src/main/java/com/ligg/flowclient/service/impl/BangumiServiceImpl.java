@@ -6,6 +6,7 @@ package com.ligg.flowclient.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.ligg.api.bangumiapi.BangumiClient;
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.JsonNode;
@@ -27,6 +28,7 @@ import com.ligg.common.thirdparty.bangumi.response.SubjectDetailDto;
 import com.ligg.common.thirdparty.bangumi.response.SubjectEpisodesDto;
 import com.ligg.common.thirdparty.bangumi.response.SubjectRelationsDto.RelationInfo;
 import com.ligg.common.thirdparty.bangumi.response.SubjectsDto;
+import com.ligg.common.thirdparty.bangumi.response.TrendingSubjectsDto;
 import com.ligg.common.utils.BangumiSeasonUtils;
 import com.ligg.common.utils.InfoboxParser;
 import com.ligg.common.utils.Utils;
@@ -35,6 +37,7 @@ import com.ligg.common.vo.bangumi.SeasonCalendarVo;
 import com.ligg.common.vo.bangumi.SubjectDetailVo;
 import com.ligg.common.vo.bangumi.SubjectRelationsVo;
 import com.ligg.common.vo.bangumi.SubjectsVo;
+import com.ligg.common.vo.bangumi.TrendingSubjectsVo;
 import com.ligg.flowclient.mapper.BangumiEpisodeMapper;
 import com.ligg.flowclient.mapper.BangumiSubjectMapper;
 import com.ligg.flowclient.mapper.UserBgmCollectionMapper;
@@ -52,6 +55,7 @@ import com.ligg.flowclient.service.EpisodeCoverBackfillService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.BeanUtils;
 import org.springframework.util.StringUtils;
 
 import java.time.LocalDate;
@@ -100,6 +104,22 @@ public class BangumiServiceImpl implements BangumiService {
     private final UserEpisodeWatchService userEpisodeWatchService;
     private final EpisodeCoverBackfillService episodeCoverBackfillService;
     private final BangumiOAuthTokenService bangumiOAuthTokenService;
+    private final BangumiClient bangumiClient;
+
+    @Override
+    public TrendingSubjectsVo getTrendingSubjects(int type, int limit, int offset, boolean useImageCdn) {
+        TrendingSubjectsDto dto = bangumiClient.getTrendingSubjects(type, limit, offset);
+        if (useImageCdn && dto.getData() != null) {
+            for (TrendingSubjectsDto.Item item : dto.getData()) {
+                if (item != null && item.getSubject() != null) {
+                    Utils.applyWsrvCdnInPlace(item.getSubject().getImages());
+                }
+            }
+        }
+        TrendingSubjectsVo vo = new TrendingSubjectsVo();
+        BeanUtils.copyProperties(dto, vo);
+        return vo;
+    }
 
     @Override
     public SubjectsVo getSubjects(SubjectBrowseSort sort, int page, int type, Integer year, Integer month) {
@@ -442,7 +462,7 @@ public class BangumiServiceImpl implements BangumiService {
     }
 
     @Override
-    public SubjectsDto searchSubjects(SearchSubjectsBody body, int limit, int offset, Long userId) {
+    public SubjectsDto searchSubjects(SearchSubjectsBody body, int limit, int offset, Long userId, boolean useImageCdn) {
         SubjectsDto dto = new SubjectsDto();
         if (body == null || !StringUtils.hasText(body.getKeyword()) || limit <= 0) {
             dto.setData(Collections.emptyList());
@@ -496,7 +516,8 @@ public class BangumiServiceImpl implements BangumiService {
                 criteria.sort(),
                 normalizedLimit,
                 normalizedOffset);
-        dto.setData(rows == null ? Collections.emptyList() : rows.stream().map(this::toSearchSubject).toList());
+        dto.setData(rows == null ? Collections.emptyList()
+                : rows.stream().map(row -> toSearchSubject(row, useImageCdn)).toList());
         dto.setTotal(total);
         return dto;
     }
@@ -529,7 +550,7 @@ public class BangumiServiceImpl implements BangumiService {
                 sort);
     }
 
-    private BangumiSubject toSearchSubject(SubjectSearchRow row) {
+    private BangumiSubject toSearchSubject(SubjectSearchRow row, boolean useImageCdn) {
         BangumiSubject subject = new BangumiSubject();
         subject.setId(row.getId());
         subject.setName(row.getName());
@@ -547,7 +568,9 @@ public class BangumiServiceImpl implements BangumiService {
         subject.setRating(rating);
 
         CoverImages images = imageBackfillService.resolve(row.getImages(), row.getId(), row.getAccessToken());
-        Utils.applyWsrvCdnInPlace(images);
+        if (useImageCdn) {
+            Utils.applyWsrvCdnInPlace(images);
+        }
         subject.setImages(images);
         return subject;
     }
@@ -778,16 +801,17 @@ public class BangumiServiceImpl implements BangumiService {
     }
 
     @Override
-    public SeasonCalendarVo getSeasonCalendar(boolean includeNsfw, int year, int month) {
-        return getSeasonCalendar(includeNsfw, year, month, LocalDate.now());
+    public SeasonCalendarVo getSeasonCalendar(boolean includeNsfw, int year, int month, boolean useImageCdn) {
+        return getSeasonCalendar(includeNsfw, year, month, LocalDate.now(), useImageCdn);
     }
 
     SeasonCalendarVo getSeasonCalendar(boolean includeNsfw, LocalDate now) {
         return getSeasonCalendar(includeNsfw, now.getYear(),
-                BangumiSeasonUtils.startMonthOf(now.getMonthValue()), now);
+                BangumiSeasonUtils.startMonthOf(now.getMonthValue()), now, true);
     }
 
-    private SeasonCalendarVo getSeasonCalendar(boolean includeNsfw, int year, int month, LocalDate today) {
+    private SeasonCalendarVo getSeasonCalendar(boolean includeNsfw, int year, int month, LocalDate today,
+                                               boolean useImageCdn) {
         String monthPrefix = BangumiSeasonUtils.seasonMonthPrefix(year, month);
         List<SeasonSubjectRow> rows = subjectMapper.selectSeasonSubjects(monthPrefix, 2, includeNsfw);
         if (rows == null) {
@@ -812,7 +836,7 @@ public class BangumiServiceImpl implements BangumiService {
 
         List<CalendarDto.Entry> unknown = new ArrayList<>();
         for (SeasonSubjectRow row : rows) {
-            CalendarDto.Entry entry = toCalendarEntry(row);
+            CalendarDto.Entry entry = toCalendarEntry(row, useImageCdn);
             applyEpisodeSummary(entry, episodesBySubject.get(row.getId()), today);
             List<Integer> weekdays = resolveWeekdays(row.getDate(), row.getInfobox());
             if (weekdays.isEmpty()) {
@@ -835,9 +859,9 @@ public class BangumiServiceImpl implements BangumiService {
         return vo;
     }
 
-    private CalendarDto.Entry toCalendarEntry(SeasonSubjectRow row) {
+    private CalendarDto.Entry toCalendarEntry(SeasonSubjectRow row, boolean useImageCdn) {
         CalendarDto.Entry entry = new CalendarDto.Entry();
-        entry.setSubject(toCalendarSubject(row));
+        entry.setSubject(toCalendarSubject(row, useImageCdn));
         entry.setWatchers(parseFavoriteDone(row.getFavorite()));
         return entry;
     }
@@ -892,7 +916,7 @@ public class BangumiServiceImpl implements BangumiService {
         }
     }
 
-    private BangumiSubject toCalendarSubject(SeasonSubjectRow row) {
+    private BangumiSubject toCalendarSubject(SeasonSubjectRow row, boolean useImageCdn) {
         BangumiSubject subject = new BangumiSubject();
         subject.setId(row.getId());
         subject.setName(row.getName());
@@ -912,7 +936,9 @@ public class BangumiServiceImpl implements BangumiService {
 
         CoverImages images = imageBackfillService.resolve(row.getImages(), row.getId(), null);
         if (images != null) {
-            Utils.applyWsrvCdnInPlace(images);
+            if (useImageCdn) {
+                Utils.applyWsrvCdnInPlace(images);
+            }
             subject.setImages(images);
         }
         return subject;

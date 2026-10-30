@@ -83,7 +83,8 @@ class BangumiSearchMySqlTest {
         when(images.resolve(any(), anyInt(), any())).thenReturn(new CoverImages());
         service = new BangumiServiceImpl(mock(BangumiEpisodeMapper.class), mapper, new ObjectMapper(),
                 images, mock(UserBgmCollectionMapper.class), mock(UserEpisodeWatchService.class),
-                mock(EpisodeCoverBackfillService.class), mock(BangumiOAuthTokenService.class));
+                mock(EpisodeCoverBackfillService.class), mock(BangumiOAuthTokenService.class),
+                mock(com.ligg.api.bangumiapi.BangumiClient.class));
     }
 
     @AfterAll
@@ -93,7 +94,7 @@ class BangumiSearchMySqlTest {
 
     @Test
     void fullTitleExcludesPartialTitlesAndTagOnlyMatches() {
-        SubjectsDto result = service.searchSubjects(body("jojo的奇妙冒险"), 20, 0, null);
+        SubjectsDto result = service.searchSubjects(body("jojo的奇妙冒险"), 20, 0, null, true);
         assertEquals(4, result.getTotal());
         assertEquals(Set.of(1, 2, 3, 6), ids(result));
         assertEquals(1, result.getData().getFirst().getId());
@@ -101,13 +102,13 @@ class BangumiSearchMySqlTest {
 
     @Test
     void preservesCompactTitlesAndAliasSearch() {
-        assertEquals(Set.of(1, 2, 3, 6), ids(service.searchSubjects(body(" JOJO 的 奇妙冒险 "), 20, 0, null)));
-        assertEquals(Set.of(1, 2, 3, 6), ids(service.searchSubjects(body("jojo"), 20, 0, null)));
+        assertEquals(Set.of(1, 2, 3, 6), ids(service.searchSubjects(body(" JOJO 的 奇妙冒险 "), 20, 0, null, true)));
+        assertEquals(Set.of(1, 2, 3, 6), ids(service.searchSubjects(body("jojo"), 20, 0, null, true)));
     }
 
     @Test
     void preservesSeasonTitleFallback() {
-        SubjectsDto result = service.searchSubjects(body("jojo的奇妙冒险第二季"), 20, 0, null);
+        SubjectsDto result = service.searchSubjects(body("jojo的奇妙冒险第二季"), 20, 0, null, true);
         assertEquals(4, result.getTotal());
         assertEquals(Set.of(1, 2, 3, 6), ids(result));
     }
@@ -115,8 +116,8 @@ class BangumiSearchMySqlTest {
     @Test
     void paginationUsesTheSameMatchingRulesAsTotal() {
         SearchSubjectsBody body = body("jojo的奇妙冒险");
-        SubjectsDto first = service.searchSubjects(body, 2, 0, null);
-        SubjectsDto second = service.searchSubjects(body, 2, 2, null);
+        SubjectsDto first = service.searchSubjects(body, 2, 0, null, true);
+        SubjectsDto second = service.searchSubjects(body, 2, 2, null, true);
         assertEquals(4, first.getTotal());
         assertEquals(4, second.getTotal());
         assertEquals(2, first.getData().size());
@@ -124,7 +125,7 @@ class BangumiSearchMySqlTest {
         Set<Integer> combined = ids(first);
         combined.addAll(ids(second));
         assertEquals(Set.of(1, 2, 3, 6), combined);
-        SubjectsDto beyond = service.searchSubjects(body, 2, 4, null);
+        SubjectsDto beyond = service.searchSubjects(body, 2, 4, null, true);
         assertEquals(4, beyond.getTotal());
         assertTrue(beyond.getData().isEmpty());
     }
@@ -135,20 +136,20 @@ class BangumiSearchMySqlTest {
         var filter = new SearchSubjectsFilter();
         filter.setTags(List.of("热血"));
         body.setFilter(filter);
-        SubjectsDto tagged = service.searchSubjects(body, 20, 0, null);
+        SubjectsDto tagged = service.searchSubjects(body, 20, 0, null, true);
         assertEquals(1, tagged.getTotal());
         assertEquals(Set.of(1), ids(tagged));
         filter.setTags(null);
         filter.setType(List.of(1));
-        SubjectsDto manga = service.searchSubjects(body, 20, 0, null);
+        SubjectsDto manga = service.searchSubjects(body, 20, 0, null, true);
         assertEquals(1, manga.getTotal());
         assertEquals(Set.of(8), ids(manga));
     }
 
     @Test
     void preservesExactSubjectIdAndEmptyResults() {
-        assertEquals(Set.of(4), ids(service.searchSubjects(body("4"), 20, 0, null)));
-        SubjectsDto result = service.searchSubjects(body("完全不存在的作品名称"), 20, 0, null);
+        assertEquals(Set.of(4), ids(service.searchSubjects(body("4"), 20, 0, null, true)));
+        SubjectsDto result = service.searchSubjects(body("完全不存在的作品名称"), 20, 0, null, true);
         assertEquals(0, result.getTotal());
         assertTrue(result.getData().isEmpty());
     }
