@@ -308,6 +308,7 @@ public class SubjectsController {
      * @param type  条目类型，默认 2（动画）
      * @param year  放送年份，可选
      * @param month 放送月份，可选
+     * @param useImageCdn 是否转换图片 CDN，默认 true
      */
     @GetMapping
     public Result<SubjectsVo> subjects(
@@ -320,13 +321,14 @@ public class SubjectsController {
             @Max(value = 9999, message = "参数不合法") Integer year,
             @RequestParam(required = false)
             @Min(value = 1, message = "参数不合法")
-            @Max(value = 12, message = "参数不合法") Integer month) {
-        Supplier<SubjectsVo> loader = () -> bangumiService.getSubjects(sort, page, type, year, month);
+            @Max(value = 12, message = "参数不合法") Integer month,
+            @RequestParam(name = "useImageCdn", defaultValue = "true") boolean useImageCdn) {
+        Supplier<SubjectsVo> loader = () -> bangumiService.getSubjects(sort, page, type, year, month, useImageCdn);
         if (page <= BangumiConstants.BANGUMI_SUBJECTS_MAX_CACHE_PAGE) {
             String yearKey = year != null ? year.toString() : "none";
             String monthKey = month != null ? month.toString() : "none";
             String cacheKey = BangumiConstants.BANGUMI_SUBJECTS_CACHE_KEY_PREFIX + ':' + sort.getValue() + ':' + type + ':'
-                    + yearKey + ':' + monthKey + ":page:" + page;
+                    + yearKey + ':' + monthKey + ":page:" + page + (useImageCdn ? "" : ":original");
             long ttlSeconds = BangumiConstants.BANGUMI_SUBJECTS_CACHE_TTL_SECONDS
                     + ThreadLocalRandom.current().nextLong(
                     BangumiConstants.BANGUMI_SUBJECTS_CACHE_TTL_JITTER_SECONDS + 1);
@@ -347,17 +349,18 @@ public class SubjectsController {
 
     /**
      * 条目详情。
-     * 对应 Bangumi {@code GET /p1/subjects/{id}}。未登录时对近期放送条目缓存；
-     * 携带 Flow JWT 且已绑定 Bangumi 时，服务端换取 Bangumi OAuth token 直查以返回 {@code interest}。
+     * 登录用户返回收藏信息。
      *
      * @param subjectId       Bangumi 条目 ID
      * @param flowAccessToken 可选 Flow JWT（Bearer）
+     * @param useImageCdn 是否转换图片 CDN，默认 true
      */
     @GetMapping("/{subjectId}")
     public Result<SubjectDetailVo> subjectDetail(
             @NotNull @PathVariable int subjectId,
             @RequestAttribute(name = AuthorizationInterceptor.ACCESS_TOKEN_REQUEST_ATTRIBUTE, required = false)
-            String flowAccessToken) {
+            String flowAccessToken,
+            @RequestParam(name = "useImageCdn", defaultValue = "true") boolean useImageCdn) {
         long userId = 0;
         if (StringUtils.hasText(flowAccessToken)) {
             try {
@@ -366,7 +369,7 @@ public class SubjectsController {
                 // 未登录，回退公开访问
             }
         }
-        return Result.success(ResponseCode.SUCCESS, bangumiService.getSubjectInfo(subjectId, userId));
+        return Result.success(ResponseCode.SUCCESS, bangumiService.getSubjectInfo(subjectId, userId, useImageCdn));
     }
 
     /**

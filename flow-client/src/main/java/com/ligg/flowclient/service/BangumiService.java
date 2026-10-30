@@ -20,12 +20,12 @@ public interface BangumiService {
     /**
      * 获取条目浏览列表。
      */
-    SubjectsVo getSubjects(SubjectBrowseSort sort, int page, int type, Integer year, Integer month);
+    SubjectsVo getSubjects(SubjectBrowseSort sort, int page, int type, Integer year, Integer month, boolean useImageCdn);
 
     /**
      * 条目详情
      */
-    SubjectDetailVo getSubjectInfo(Integer subjectId, long userId);
+    SubjectDetailVo getSubjectInfo(Integer subjectId, long userId, boolean useImageCdn);
 
     /**
      * 获取番剧剧集列表

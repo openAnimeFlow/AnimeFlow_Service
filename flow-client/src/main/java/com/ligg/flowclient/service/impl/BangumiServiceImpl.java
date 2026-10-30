@@ -122,7 +122,8 @@ public class BangumiServiceImpl implements BangumiService {
     }
 
     @Override
-    public SubjectsVo getSubjects(SubjectBrowseSort sort, int page, int type, Integer year, Integer month) {
+    public SubjectsVo getSubjects(SubjectBrowseSort sort, int page, int type, Integer year, Integer month,
+                                  boolean useImageCdn) {
         if (page > BangumiConstants.BANGUMI_SUBJECTS_MAX_PAGE) {
             SubjectsVo empty = new SubjectsVo();
             empty.setData(Collections.emptyList());
@@ -143,7 +144,8 @@ public class BangumiServiceImpl implements BangumiService {
                 BangumiConstants.BANGUMI_SUBJECTS_PAGE_SIZE, offset);
 
         SubjectsVo vo = new SubjectsVo();
-        vo.setData(rows == null ? Collections.emptyList() : rows.stream().map(this::toBrowseSubject).toList());
+        vo.setData(rows == null ? Collections.emptyList()
+                : rows.stream().map(row -> toBrowseSubject(row, useImageCdn)).toList());
         vo.setTotal((int) Math.min(BangumiConstants.BANGUMI_SUBJECTS_MAX_PAGE,
                 (totalRecords + (long) BangumiConstants.BANGUMI_SUBJECTS_PAGE_SIZE - 1)
                         / BangumiConstants.BANGUMI_SUBJECTS_PAGE_SIZE));
@@ -151,7 +153,7 @@ public class BangumiServiceImpl implements BangumiService {
         return vo;
     }
 
-    private BangumiSubject toBrowseSubject(SubjectBrowseRow row) {
+    private BangumiSubject toBrowseSubject(SubjectBrowseRow row, boolean useImageCdn) {
         BangumiSubject subject = new BangumiSubject();
         subject.setId(row.getId());
         subject.setName(row.getName());
@@ -171,7 +173,9 @@ public class BangumiServiceImpl implements BangumiService {
 
         CoverImages images = imageBackfillService.resolve(row.getImages(), row.getId(), null);
         if (images != null) {
-            Utils.applyWsrvCdnInPlace(images);
+            if (useImageCdn) {
+                Utils.applyWsrvCdnInPlace(images);
+            }
             subject.setImages(images);
         }
         return subject;
@@ -181,7 +185,7 @@ public class BangumiServiceImpl implements BangumiService {
      * 条目详情
      */
     @Override
-    public SubjectDetailVo getSubjectInfo(Integer subjectId, long userId) {
+    public SubjectDetailVo getSubjectInfo(Integer subjectId, long userId, boolean useImageCdn) {
         BangumiSubjectEntity subject = subjectMapper.selectById(subjectId);
         if (subject == null) {
             return new SubjectDetailVo();
@@ -319,7 +323,9 @@ public class BangumiServiceImpl implements BangumiService {
         }
         CoverImages images = imageBackfillService.resolve(subject, accessToken);
         if (images != null && StringUtils.hasText(images.getLarge())) {
-            Utils.applyWsrvCdnInPlace(images);
+            if (useImageCdn) {
+                Utils.applyWsrvCdnInPlace(images);
+            }
             vo.setImages(images);
         }
 
