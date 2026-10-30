@@ -156,6 +156,12 @@ public class BangumiConstants {
      */
     public static final long BANGUMI_CHARACTER_COMMENTS_CACHE_TTL_SECONDS = 60;
 
+    /** Bangumi 章节评论列表缓存键前缀。 */
+    public static final String BANGUMI_EPISODE_COMMENTS_CACHE_KEY_PREFIX = "bangumi:episode:comments";
+
+    /** Bangumi 章节评论列表缓存时长（秒）。 */
+    public static final long BANGUMI_EPISODE_COMMENTS_CACHE_TTL_SECONDS = 10800;
+
     /**
      * Bangumi 用户资料缓存键前缀
      */

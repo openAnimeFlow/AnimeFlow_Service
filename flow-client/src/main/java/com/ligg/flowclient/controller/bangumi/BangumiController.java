@@ -34,8 +34,10 @@ import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDate;
 import java.util.ArrayDeque;
+import java.util.Arrays;
 import java.util.Deque;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.Supplier;
 
 /**
@@ -298,7 +300,7 @@ public class BangumiController {
 
     /**
      * 章节评论列表。
-     * 对应 Bangumi {@code GET /p1/episodes/{id}/comments}。
+     * 对应 Bangumi {@code GET /p1/episodes/{id}/comments}，缓存 3 小时。
      *
      * @param episodeId Bangumi 章节 ID
      * @param useImageCdn 是否转换头像 CDN，默认 true
@@ -307,11 +309,25 @@ public class BangumiController {
     public Result<List<EpisodeCommentDto>> episodeComments(
             @NotNull @PathVariable long episodeId,
             @RequestParam(name = "useImageCdn", defaultValue = "true") boolean useImageCdn) {
-        List<EpisodeCommentDto> comments = bangumiClient.getEpisodeComments(episodeId);
-        if (useImageCdn) {
-            applyEpisodeCommentAvatarCdn(comments);
-        }
-        return Result.success(ResponseCode.SUCCESS, comments);
+        String cacheKey = BangumiConstants.BANGUMI_EPISODE_COMMENTS_CACHE_KEY_PREFIX + ':' + episodeId
+                + (useImageCdn ? "" : ":original");
+        EpisodeCommentDto[] comments = cacheService.getOrLoad(
+                cacheKey, CacheService.lockKey(cacheKey), EpisodeCommentDto[].class,
+                BangumiConstants.BANGUMI_EPISODE_COMMENTS_CACHE_TTL_SECONDS,
+                "获取章节评论超时，请稍后重试", "获取章节评论被中断",
+                () -> {
+                    List<EpisodeCommentDto> result = bangumiClient.getEpisodeComments(episodeId);
+                    if (result == null) {
+                        return null;
+                    }
+                    if (useImageCdn) {
+                        applyEpisodeCommentAvatarCdn(result);
+                    }
+                    return result.toArray(EpisodeCommentDto[]::new);
+                },
+                Objects::nonNull,
+                () -> log.info("章节评论(命中缓存), episodeId={}", episodeId));
+        return Result.success(ResponseCode.SUCCESS, comments == null ? List.of() : Arrays.asList(comments));
     }
 
     private static void applyEpisodeCommentAvatarCdn(List<EpisodeCommentDto> comments) {
