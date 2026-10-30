@@ -31,11 +31,16 @@ import org.springframework.beans.BeanUtils;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.*;
+import tools.jackson.databind.ObjectMapper;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.LocalDate;
 import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.Deque;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Supplier;
@@ -50,6 +55,7 @@ import java.util.function.Supplier;
 @RequiredArgsConstructor
 public class BangumiController {
 
+    private static final ObjectMapper SEARCH_CACHE_KEY_MAPPER = new ObjectMapper();
     private final BangumiClient bangumiClient;
     private final CacheService cacheService;
     private final BangumiService bangumiService;
@@ -136,6 +142,7 @@ public class BangumiController {
      * @param accessToken 从 Authorization 请求头解析的可选令牌
      */
     @PostMapping("/search/subjects")
+    @IpEndpointRateLimit(keyPrefix = "animeflow:bangumi:search-subjects:ip:", seconds = 60, maxRequests = 20)
     public Result<SubjectsVo> searchSubjects(
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int limit,
             @RequestParam(defaultValue = "0") @Min(0) int offset,
@@ -144,12 +151,34 @@ public class BangumiController {
             @RequestAttribute(name = AuthorizationInterceptor.ACCESS_TOKEN_REQUEST_ATTRIBUTE, required = false)
             String accessToken) {
         Long userId = StringUtils.hasText(accessToken) ? jwtTokenService.validateAccessToken(accessToken) : null;
-        SubjectsDto dto = bangumiService.searchSubjects(body, limit, offset, userId, useImageCdn);
-        SubjectsVo vo = new SubjectsVo();
-        BeanUtils.copyProperties(dto, vo);
+        Supplier<SubjectsVo> loader = () -> {
+            SubjectsDto dto = bangumiService.searchSubjects(body, limit, offset, userId, useImageCdn);
+            SubjectsVo result = new SubjectsVo();
+            BeanUtils.copyProperties(dto, result);
+            return result;
+        };
+        SubjectsVo vo;
+        if (userId == null) {
+            String keyInput = limit + ":" + offset + ":" + useImageCdn + ":"
+                    + SEARCH_CACHE_KEY_MAPPER.writeValueAsString(body);
+            String cacheKey = "animeflow:bangumi:search-subjects:v1:" + sha256(keyInput);
+            vo = cacheService.getOrLoad(cacheKey, SubjectsVo.class, 30,
+                    "搜索条目超时，请稍后重试", "搜索条目被中断", loader);
+        } else {
+            vo = loader.get();
+        }
         log.info("搜索条目 keyword={}, limit={}, offset={}, total={}",
                 body.getKeyword(), limit, offset, vo.getTotal());
         return Result.success(ResponseCode.SUCCESS, vo);
+    }
+
+    private static String sha256(String input) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                    .digest(input.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 不可用", e);
+        }
     }
 
     /**

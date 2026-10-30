@@ -3,6 +3,7 @@ package com.ligg.common.thirdparty.bangumi.request;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.ligg.common.thirdparty.bangumi.enums.SubjectSearchSort;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 import lombok.Data;
 
 /**
@@ -13,6 +14,7 @@ import lombok.Data;
 public class SearchSubjectsBody {
 
     @NotBlank(message = "搜索关键词不能为空")
+    @Size(max = 50, message = "搜索关键词过长")
     private String keyword;
 
     /**
