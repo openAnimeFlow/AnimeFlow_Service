@@ -11,7 +11,7 @@ import com.ligg.common.thirdparty.bangumi.response.CharacterCommentsDto;
 import com.ligg.common.thirdparty.bangumi.response.CharacterCastsDto;
 import com.ligg.common.thirdparty.bangumi.response.CharacterDetailDto;
 import com.ligg.common.thirdparty.bangumi.response.CalendarDto;
-import com.ligg.common.thirdparty.bangumi.response.EpisodeCommentsDto;
+import com.ligg.common.thirdparty.bangumi.response.EpisodeCommentDto;
 import com.ligg.common.thirdparty.bangumi.response.SubjectDetailDto;
 import com.ligg.common.thirdparty.bangumi.response.SubjectCharactersDto;
 import com.ligg.common.thirdparty.bangumi.response.SubjectEpisodesDto;
@@ -23,6 +23,8 @@ import com.ligg.common.thirdparty.bangumi.response.TrendingSubjectsDto;
 import com.ligg.common.thirdparty.bangumi.response.UserCollectionsDto;
 import com.ligg.common.thirdparty.bangumi.response.UserProfileDto;
 import com.ligg.common.vo.BangumiUserinfoVO;
+
+import java.util.List;
 
 public interface BangumiClient {
     /**
@@ -114,7 +116,7 @@ public interface BangumiClient {
     /**
      * 获取章节评论列表
      */
-    EpisodeCommentsDto getEpisodeComments(long episodeId);
+    List<EpisodeCommentDto> getEpisodeComments(long episodeId);
 
     /**
      * 获取用户资料

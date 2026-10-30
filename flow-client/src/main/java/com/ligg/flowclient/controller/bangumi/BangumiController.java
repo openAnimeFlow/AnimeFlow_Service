@@ -307,7 +307,7 @@ public class BangumiController {
     public Result<List<EpisodeCommentDto>> episodeComments(
             @NotNull @PathVariable long episodeId,
             @RequestParam(name = "useImageCdn", defaultValue = "true") boolean useImageCdn) {
-        List<EpisodeCommentDto> comments = bangumiClient.getEpisodeComments(episodeId).getData();
+        List<EpisodeCommentDto> comments = bangumiClient.getEpisodeComments(episodeId);
         if (useImageCdn) {
             applyEpisodeCommentAvatarCdn(comments);
         }

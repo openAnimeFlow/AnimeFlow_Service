@@ -271,17 +271,12 @@ public class BangumiClientImpl implements BangumiClient {
     }
 
     @Override
-    public EpisodeCommentsDto getEpisodeComments(long episodeId) {
+    public List<EpisodeCommentDto> getEpisodeComments(long episodeId) {
         log.info("获取章节评论 episodeId={}", episodeId);
         return blockBangumi(bangumiNextClient.get()
                 .uri(BangumiNextApiPath.P1_EPISODE_COMMENTS, episodeId)
                 .retrieve()
-                .bodyToMono(new ParameterizedTypeReference<List<EpisodeCommentDto>>() {
-                })
-                .map(comments -> {
-                    EpisodeCommentsDto dto = new EpisodeCommentsDto();
-                    dto.setData(comments);
-                    return dto;
+                .bodyToMono(new ParameterizedTypeReference<>() {
                 }));
     }
 
