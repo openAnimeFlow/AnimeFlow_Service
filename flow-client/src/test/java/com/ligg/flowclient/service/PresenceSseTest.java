@@ -2,6 +2,7 @@ package com.ligg.flowclient.service;
 
 import com.ligg.flowclient.controller.PresenceController;
 import com.ligg.flowclient.module.vo.OnlineCountVo;
+import com.ligg.flowclient.module.vo.WatchingSubjectVo;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -14,15 +15,18 @@ import org.springframework.test.web.servlet.MvcResult;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.atLeast;
 import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
@@ -61,6 +65,68 @@ class PresenceSseTest {
                     .contains("\"onlineDevices\":1"));
         });
         assertEquals(0L, streams.subscribeOnlineCount().getTimeout());
+    }
+
+    @Test
+    void communityStreamsOnlySendChangedSnapshotsAndAlwaysSendANewSubscriberItsFirstFrame() throws Exception {
+        AtomicInteger viewers = new AtomicInteger(1);
+        when(presenceService.onlineCount()).thenAnswer(call -> count(viewers.get()));
+        when(presenceService.watchingSubjects()).thenAnswer(call -> List.of(
+                new WatchingSubjectVo(42, "Anime", "动画", null, count(viewers.get()))));
+
+        MvcResult online = connect(mvc, "online-count");
+        MvcResult watching = connect(mvc, "watching-subjects");
+        expectFrame(online, "online-count", 1, "\"onlineDevices\":1");
+        expectFrame(watching, "watching-subjects", 1, "\"subjectId\":42");
+
+        // Recompute equal values as distinct objects.
+        streams.onMessage(null, null);
+        await().untilAsserted(() -> {
+            verify(presenceService, atLeast(2)).onlineCount();
+            verify(presenceService, atLeast(2)).watchingSubjects();
+        });
+        expectFrame(connect(mvc, "online-count"), "online-count", 1, "\"onlineDevices\":1");
+        expectFrame(connect(mvc, "watching-subjects"), "watching-subjects", 1, "\"subjectId\":42");
+
+        viewers.set(2);
+        streams.onMessage(null, null);
+        expectFrame(online, "online-count", 2, "\"onlineDevices\":2");
+        expectFrame(watching, "watching-subjects", 2, "\"onlineDevices\":2");
+        when(presenceService.watchingSubjects()).thenReturn(List.of());
+        streams.onMessage(null, null);
+        expectFrame(watching, "watching-subjects", 3, "data:[]");
+        expectFrame(connect(mvc, "watching-subjects"), "watching-subjects", 1, "data:[]");
+    }
+
+    @Test
+    void idleCommunityStreamsSendHeartbeatCommentsWithoutRepeatingTheSnapshot() throws Exception {
+        when(presenceService.onlineCount()).thenReturn(count(0));
+        when(presenceService.watchingSubjects()).thenReturn(List.of());
+        var fast = new PresenceSseService(presenceService, Duration.ofMillis(150));
+        fast.start();
+        try {
+            var client = standaloneSetup(new PresenceController(presenceService, fast)).build();
+            var online = connect(client, "online-count");
+            var watching = connect(client, "watching-subjects");
+            expectFrame(online, "online-count", 1, ":heartbeat\n\n");
+            expectFrame(watching, "watching-subjects", 1, ":heartbeat\n\n");
+        } finally {
+            fast.stop();
+        }
+    }
+
+    private static MvcResult connect(MockMvc client, String event) throws Exception {
+        return client.perform(get("/api/v1/presence/" + event))
+                .andExpect(request().asyncStarted()).andReturn();
+    }
+
+    private static void expectFrame(MvcResult result, String event, int count, String content) {
+        await().atMost(Duration.ofSeconds(3)).untilAsserted(() -> {
+            String body = result.getResponse().getContentAsString(StandardCharsets.UTF_8);
+            assertTrue(result.getResponse().getContentType().startsWith("text/event-stream"));
+            assertEquals(count, body.lines().filter(("event:" + event)::equals).count());
+            assertTrue(body.contains(content), body);
+        });
     }
 
     @Test

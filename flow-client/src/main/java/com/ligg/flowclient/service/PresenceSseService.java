@@ -5,13 +5,14 @@ import com.ligg.flowclient.module.vo.OnlineCountVo;
 import com.ligg.flowclient.module.vo.WatchingSubjectVo;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
-import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.connection.Message;
 import org.springframework.data.redis.connection.MessageListener;
 import org.springframework.stereotype.Service;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -31,18 +32,17 @@ import java.util.concurrent.atomic.AtomicReference;
  * 在线状态 SSE；状态变化时推送，客户端断线后会重新获取完整快照。
  */
 @Service
-@RequiredArgsConstructor
 public class PresenceSseService implements MessageListener {
 
     public static final String CHANNEL = Constants.PRESENCE_CHANGED_CHANNEL;
 
     private static final long FLUSH_INTERVAL_MILLIS = 250L;
     private static final long FALLBACK_REFRESH_SECONDS = 30L;
-    private static final long HEARTBEAT_SECONDS = 20L;
     private static final long SNAPSHOT_CACHE_MILLIS = 1_000L;
     private static final int MAX_CONCURRENT_DELIVERIES = 32;
 
     private final PresenceService presenceService;
+    private final long heartbeatNanos;
     private final Set<SseEmitter> onlineCountEmitters = ConcurrentHashMap.newKeySet();
     private final Set<SseEmitter> watchingSubjectEmitters = ConcurrentHashMap.newKeySet();
     private final ConcurrentHashMap<Integer, Set<SseEmitter>> subjectOnlineCountEmitters = new ConcurrentHashMap<>();
@@ -68,6 +68,16 @@ public class PresenceSseService implements MessageListener {
     private final ExecutorService deliveryExecutor = Executors.newVirtualThreadPerTaskExecutor();
     private final Semaphore deliveryPermits = new Semaphore(MAX_CONCURRENT_DELIVERIES, true);
 
+    @Autowired
+    public PresenceSseService(PresenceService presenceService) {
+        this(presenceService, Duration.ofSeconds(20));
+    }
+
+    PresenceSseService(PresenceService presenceService, Duration heartbeatInterval) {
+        this.presenceService = presenceService;
+        this.heartbeatNanos = heartbeatInterval.toNanos();
+    }
+
     @PostConstruct
     void start() {
         scheduler.scheduleWithFixedDelay(
@@ -80,26 +90,25 @@ public class PresenceSseService implements MessageListener {
                 FALLBACK_REFRESH_SECONDS,
                 FALLBACK_REFRESH_SECONDS,
                 TimeUnit.SECONDS);
-        scheduler.scheduleWithFixedDelay(
-                this::sendHeartbeats,
-                HEARTBEAT_SECONDS,
-                HEARTBEAT_SECONDS,
-                TimeUnit.SECONDS);
+        long idleCheckNanos = Math.min(TimeUnit.SECONDS.toNanos(1), heartbeatNanos);
+        scheduler.scheduleWithFixedDelay(this::sendIdleHeartbeats,
+                idleCheckNanos, idleCheckNanos, TimeUnit.NANOSECONDS);
+        scheduler.scheduleWithFixedDelay(() -> subjectOnlineCountEmitters.values()
+                        .forEach(emitters -> emitters.forEach(this::enqueueHeartbeat)),
+                heartbeatNanos, heartbeatNanos, TimeUnit.NANOSECONDS);
     }
 
     public SseEmitter subscribeOnlineCount() {
         SseEmitter emitter = register(onlineCountEmitters, null);
-        enqueueSnapshot(emitter, target -> target.send(SseEmitter.event()
-                .name("online-count")
-                .data(getOnlineCountSnapshot())));
+        enqueueSnapshot(emitter, delivery ->
+                delivery.sendIfChanged("online-count", getOnlineCountSnapshot()));
         return emitter;
     }
 
     public SseEmitter subscribeWatchingSubjects() {
         SseEmitter emitter = register(watchingSubjectEmitters, null);
-        enqueueSnapshot(emitter, target -> target.send(SseEmitter.event()
-                .name("watching-subjects")
-                .data(getWatchingSubjectsSnapshot())));
+        enqueueSnapshot(emitter, delivery ->
+                delivery.sendIfChanged("watching-subjects", getWatchingSubjectsSnapshot()));
         return emitter;
     }
 
@@ -108,7 +117,7 @@ public class PresenceSseService implements MessageListener {
                 subjectId, ignored -> ConcurrentHashMap.newKeySet());
         SseEmitter emitter = register(emitters, excludePresenceId);
         subjectOnlineCountSnapshotDirty.add(subjectId);
-        enqueueSnapshot(emitter, target -> target.send(SseEmitter.event()
+        enqueueSnapshot(emitter, delivery -> delivery.emitter.send(SseEmitter.event()
                 .name("subject-online-count")
                 .data(presenceService.subjectOnlineCount(subjectId, excludePresenceId))));
         return emitter;
@@ -197,9 +206,7 @@ public class PresenceSseService implements MessageListener {
             return;
         }
         onlineCountEmitters.forEach(emitter -> enqueueSnapshot(emitter,
-                target -> target.send(SseEmitter.event()
-                        .name("online-count")
-                        .data(snapshot))));
+                delivery -> delivery.sendIfChanged("online-count", snapshot)));
     }
 
     private void sendWatchingSubjectsSnapshot() {
@@ -211,16 +218,19 @@ public class PresenceSseService implements MessageListener {
             return;
         }
         watchingSubjectEmitters.forEach(emitter -> enqueueSnapshot(emitter,
-                target -> target.send(SseEmitter.event()
-                        .name("watching-subjects")
-                        .data(snapshot))));
+                delivery -> delivery.sendIfChanged("watching-subjects", snapshot)));
     }
 
-    private void sendHeartbeats() {
-        onlineCountEmitters.forEach(this::enqueueHeartbeat);
-        watchingSubjectEmitters.forEach(this::enqueueHeartbeat);
-        subjectOnlineCountEmitters.forEach((subjectId, emitters) ->
-                emitters.forEach(this::enqueueHeartbeat));
+    private void sendIdleHeartbeats() {
+        onlineCountEmitters.forEach(this::enqueueIdleHeartbeat);
+        watchingSubjectEmitters.forEach(this::enqueueIdleHeartbeat);
+    }
+
+    private void enqueueIdleHeartbeat(SseEmitter emitter) {
+        Delivery delivery = deliveries.get(emitter);
+        if (delivery != null && delivery.isIdle()) {
+            enqueueHeartbeat(emitter);
+        }
     }
 
     private void sendSubjectOnlineCountSnapshot(
@@ -237,8 +247,8 @@ public class PresenceSseService implements MessageListener {
         }
         PresenceService.SubjectOnlineCounts snapshots =
                 presenceService.subjectOnlineCounts(subjectId, excludedIds);
-        subscribers.forEach(emitter -> enqueueSnapshot(emitter, target ->
-                target.send(SseEmitter.event()
+        subscribers.forEach(emitter -> enqueueSnapshot(emitter, delivery ->
+                delivery.emitter.send(SseEmitter.event()
                         .name("subject-online-count")
                         .data(snapshots.forPresence(excludedByEmitter.get(emitter))))));
     }
@@ -279,7 +289,7 @@ public class PresenceSseService implements MessageListener {
 
     @FunctionalInterface
     private interface EmitterWrite {
-        void send(SseEmitter emitter) throws IOException;
+        void send(Delivery delivery) throws IOException;
     }
 
     private final class Delivery {
@@ -289,10 +299,35 @@ public class PresenceSseService implements MessageListener {
         private final AtomicBoolean heartbeatPending = new AtomicBoolean();
         private final AtomicBoolean running = new AtomicBoolean();
         private final AtomicBoolean closed = new AtomicBoolean();
+        // Compared only in the serial drain; snapshots are not mutated after publication.
+        private Object lastSentSnapshot;
+        private volatile long lastWriteNanos = System.nanoTime();
 
         private Delivery(SseEmitter emitter, Set<SseEmitter> owner) {
             this.emitter = emitter;
             this.owner = owner;
+        }
+
+        private void sendIfChanged(String event, Object snapshot) throws IOException {
+            if (snapshot.equals(lastSentSnapshot)) {
+                return;
+            }
+            emitter.send(SseEmitter.event().name(event).data(snapshot));
+            lastSentSnapshot = snapshot;
+            lastWriteNanos = System.nanoTime();
+        }
+
+        private boolean isIdle() {
+            return System.nanoTime() - lastWriteNanos >= heartbeatNanos;
+        }
+
+        private void sendHeartbeat() throws IOException {
+            // A snapshot may have been sent since the heartbeat was queued.
+            if (lastSentSnapshot != null && !isIdle()) {
+                return;
+            }
+            emitter.send(SseEmitter.event().comment("heartbeat"));
+            lastWriteNanos = System.nanoTime();
         }
 
         private void dispatch() {
@@ -310,7 +345,7 @@ public class PresenceSseService implements MessageListener {
                 while (!closed.get()) {
                     EmitterWrite write = pendingSnapshot.getAndSet(null);
                     if (write == null && heartbeatPending.getAndSet(false)) {
-                        write = target -> target.send(SseEmitter.event().comment("heartbeat"));
+                        write = Delivery::sendHeartbeat;
                     }
                     if (write == null) {
                         return;
@@ -319,7 +354,7 @@ public class PresenceSseService implements MessageListener {
                         deliveryPermits.acquire();
                         try {
                             if (!closed.get()) {
-                                write.send(emitter);
+                                write.send(this);
                             }
                         } finally {
                             deliveryPermits.release();
