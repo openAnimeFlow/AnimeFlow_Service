@@ -28,6 +28,7 @@ public class TmdbClientImpl implements TmdbClient {
 
     private static final String DEFAULT_LANGUAGE = "zh-CN";
     private static final String IMAGE_BASE_URL = "https://image.tmdb.org/t/p/w500";
+    private static final int MAX_IN_MEMORY_BODY_BYTES = 10 * 1024 * 1024;
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(30);
 
     private final WebClient client;
@@ -41,7 +42,10 @@ public class TmdbClientImpl implements TmdbClient {
                 .defaultHeaders(headers -> {
                     if (configured) headers.setBearerAuth(readAccessToken);
                 })
-                .codecs(codecs -> codecs.defaultCodecs().jacksonJsonDecoder(new JacksonJsonDecoder(mapper)))
+                .codecs(codecs -> {
+                    codecs.defaultCodecs().maxInMemorySize(MAX_IN_MEMORY_BODY_BYTES);
+                    codecs.defaultCodecs().jacksonJsonDecoder(new JacksonJsonDecoder(mapper));
+                })
                 .build();
     }
 
