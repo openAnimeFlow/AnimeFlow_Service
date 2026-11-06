@@ -9,6 +9,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.connection.Message;
 import org.springframework.data.redis.connection.MessageListener;
 import org.springframework.stereotype.Service;
+import org.springframework.web.util.DisconnectedClientHelper;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.io.IOException;
@@ -282,7 +283,7 @@ public class PresenceSseService implements MessageListener {
             delivery.closed.set(true);
         }
         // Servlet async processing handles an IOException from a disconnected client.
-        if (!(error instanceof IOException)) {
+        if (!(error instanceof IOException) && !DisconnectedClientHelper.isClientDisconnectedException(error)) {
             emitter.completeWithError(error);
         }
     }

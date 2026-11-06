@@ -14,6 +14,7 @@ import com.ligg.common.exception.RateLimitExceededException;
 import com.ligg.common.exception.VerificationCodeException;
 import com.ligg.common.response.Result;
 import com.ligg.common.statuenum.ResponseCode;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.ConstraintViolationException;
 import lombok.extern.slf4j.Slf4j;
@@ -25,6 +26,7 @@ import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -35,6 +37,7 @@ import org.springframework.web.accept.InvalidApiVersionException;
 import org.springframework.web.accept.MissingApiVersionException;
 import org.springframework.web.servlet.NoHandlerFoundException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
+import org.springframework.web.util.DisconnectedClientHelper;
 
 /**
  * 全局异常处理器
@@ -254,7 +257,17 @@ public class GlobalExceptionHandler {
      * 兜底异常处理
      */
     @ExceptionHandler(Exception.class)
-    public Result<Void> handleException(Exception e) {
+    public Result<Void> handleException(Exception e, HttpServletResponse response) {
+        String contentType = response.getContentType();
+        if (response.isCommitted() || (contentType != null
+                && MediaType.TEXT_EVENT_STREAM.isCompatibleWith(MediaType.parseMediaType(contentType)))) {
+            if (DisconnectedClientHelper.isClientDisconnectedException(e)) {
+                log.debug("Client connection closed during response write");
+            } else {
+                log.error("Response stream failed", e);
+            }
+            return null;
+        }
         log.error("系统异常: {}", e.getMessage(), e);
         return Result.error(ResponseCode.ERROR, "服务器繁忙，请稍后再试");
     }
