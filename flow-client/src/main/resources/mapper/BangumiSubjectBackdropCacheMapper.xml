@@ -6,6 +6,9 @@
           and s.nsfw = 0
           and json_type(c.backdrops) = 'ARRAY'
           and json_length(c.backdrops) > 0
+    </sql>
+
+    <sql id="wallpaperKeywordWhere">
           <if test="keyword != null and keyword != ''">
           and exists (
               select 1 from bangumi_subject_search ss
@@ -21,10 +24,13 @@
         from bangumi_subject_backdrop_cache c
         join bangumi_subject s on s.id = c.subject_id
         <include refid="wallpaperSubjectsWhere"/>
+        <include refid="wallpaperKeywordWhere"/>
     </sql>
 
     <sql id="recommendedWallpaperBaseFromWhere">
-        <include refid="wallpaperSubjectsFromWhere"/>
+        from bangumi_subject_backdrop_cache c
+        join bangumi_subject s on s.id = c.subject_id
+        <include refid="wallpaperSubjectsWhere"/>
           and s.id != #{subjectId}
           and exists (select 1 from bangumi_subject source where source.id = #{subjectId})
     </sql>

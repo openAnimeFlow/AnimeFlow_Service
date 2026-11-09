@@ -28,7 +28,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class WallpapersController {
     private final SubjectWallpaperService wallpaperService;
 
-    /** 壁纸推荐的 */
+    /** 壁纸推荐 */
     @GetMapping("/recommend")
     public Result<PageResponse<SubjectWallpapersVo>> recommend(
             @RequestParam("subjectId") @Min(value = 1, message = "参数不合法") int subjectId,
