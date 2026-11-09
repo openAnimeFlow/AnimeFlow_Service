@@ -6,6 +6,15 @@
           and s.nsfw = 0
           and json_type(c.backdrops) = 'ARRAY'
           and json_length(c.backdrops) > 0
+          <if test="keyword != null and keyword != ''">
+          and exists (
+              select 1 from bangumi_subject_search ss
+              where ss.subject_id = s.id
+                and (ss.name like concat('%', #{keyword}, '%')
+                  or ss.name_cn like concat('%', #{keyword}, '%')
+                  or ss.aliases like concat('%', #{keyword}, '%'))
+          )
+          </if>
     </sql>
 
     <sql id="wallpaperSubjectsFromWhere">
@@ -98,7 +107,7 @@
     </select>
 
     <select id="selectWallpaperSubjects" resultType="com.ligg.flowclient.module.dto.SubjectWallpaperRow">
-        select s.id as subject_id,
+        select page.subject_id,
                s.name,
                s.name_cn,
                s.`rank`,
@@ -106,8 +115,10 @@
                c.backdrops,
                c.logos,
                c.posters
-        <include refid="wallpaperSubjectsFromWhere"/>
-        order by
+        from (
+            select s.id as subject_id
+            <include refid="wallpaperSubjectsFromWhere"/>
+            order by
         <choose>
             <when test="sort == 'rank'">
                 case when s.`rank` is null or s.`rank` &lt;= 0 then 1 else 0 end asc,
@@ -131,5 +142,8 @@
         </choose>
         s.id asc
         limit #{limit} offset #{offset}
+        ) page
+        join bangumi_subject s on s.id = page.subject_id
+        join bangumi_subject_backdrop_cache c on c.subject_id = page.subject_id
     </select>
 </mapper>

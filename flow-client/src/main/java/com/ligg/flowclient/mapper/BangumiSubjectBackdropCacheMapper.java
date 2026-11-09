@@ -10,7 +10,7 @@ import java.util.List;
 
 @Mapper
 public interface BangumiSubjectBackdropCacheMapper extends BaseMapper<BangumiSubjectBackdropCacheEntity> {
-    long countWallpaperSubjects();
+    long countWallpaperSubjects(@Param("keyword") String keyword);
 
     long countRecommendedWallpaperSubjects(@Param("subjectId") int subjectId);
 
@@ -19,6 +19,7 @@ public interface BangumiSubjectBackdropCacheMapper extends BaseMapper<BangumiSub
                                                                 @Param("offset") long offset);
 
     List<SubjectWallpaperRow> selectWallpaperSubjects(@Param("sort") String sort,
+                                                     @Param("keyword") String keyword,
                                                      @Param("limit") int limit,
                                                      @Param("offset") long offset);
 }

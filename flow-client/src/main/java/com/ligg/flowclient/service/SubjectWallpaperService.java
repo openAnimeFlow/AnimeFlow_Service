@@ -9,6 +9,7 @@ import com.ligg.flowclient.module.dto.SubjectWallpaperRow;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.jspecify.annotations.Nullable;
 import org.springframework.util.StringUtils;
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.type.TypeReference;
@@ -24,11 +25,11 @@ public class SubjectWallpaperService {
     private final ObjectMapper objectMapper;
 
     /** 只读取已缓存的图片 */
-    public PageResponse<SubjectWallpapersVo> getWallpapers(WallpaperSort sort, int page, int pageSize) {
-        long total = backdropCacheMapper.countWallpaperSubjects();
+    public PageResponse<SubjectWallpapersVo> getWallpapers(WallpaperSort sort, @Nullable String keyword, int page, int pageSize) {
+        long total = backdropCacheMapper.countWallpaperSubjects(keyword);
         long offset = (page - 1L) * pageSize;
         List<SubjectWallpaperRow> rows = offset >= total ? List.of()
-                : backdropCacheMapper.selectWallpaperSubjects(sort.getValue(), pageSize, offset);
+                : backdropCacheMapper.selectWallpaperSubjects(sort.getValue(), keyword, pageSize, offset);
 
         return toPage(rows, page, total);
     }
@@ -59,8 +60,8 @@ public class SubjectWallpaperService {
         return item;
     }
 
-    private List<String> readImages(String json, Integer subjectId, String field) {
-        if (!StringUtils.hasText(json)) {
+    private List<String> readImages(@Nullable String json, @Nullable Integer subjectId, String field) {
+        if (json == null || json.isBlank()) {
             return List.of();
         }
         try {
