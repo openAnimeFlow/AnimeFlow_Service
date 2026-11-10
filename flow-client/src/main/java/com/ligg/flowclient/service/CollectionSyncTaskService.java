@@ -3,6 +3,7 @@ package com.ligg.flowclient.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.ligg.common.entity.UserOauthEntity;
+import com.ligg.common.exception.BangumiAuthorizationException;
 import com.ligg.common.statuenum.BgmCollectionSyncStatus;
 import com.ligg.common.statuenum.CollectionSyncItemStatus;
 import com.ligg.common.statuenum.CollectionSyncOperation;
@@ -16,6 +17,7 @@ import com.ligg.flowclient.module.vo.UserBgmCollectionSyncStatusVo;
 import com.ligg.common.statuenum.CollectionSyncPhase;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -75,11 +77,22 @@ public class CollectionSyncTaskService {
                 && LocalDateTime.now().isBefore(task.getFinishedAt().plusSeconds(COOLDOWN_SECONDS));
     }
 
+    /**
+     * 同步任务执行前的绑定校验。
+     * <p>
+     * 收藏同步的上游调用必须携带用户绑定的令牌：匿名响应虽然返回 200，但不含 interest，
+     * 会让“未授权”被当成“远端没有收藏”，进而覆盖远端数据。该校验属于同步策略，
+     * 因此放在这里而不是通用 Client 或 OAuth 执行器里。
+     */
     public UserOauthEntity requireBinding(CollectionSyncTaskEntity task) {
         var oauth = tokens.findBangumiOauth(task.getUserId());
         if (!sameBinding(task, oauth)) {
             cancel(task);
             throw new IllegalArgumentException(CollectionSyncTaskErrorCode.SYNC_BINDING_CHANGED.toString());
+        }
+        if (!StringUtils.hasText(oauth.getAccessToken())) {
+            // 令牌丢失属于需要重新授权的绑定问题：不取消任务，交由重试预算与终态收尾。
+            throw new BangumiAuthorizationException();
         }
         return oauth;
     }
@@ -175,11 +188,15 @@ public class CollectionSyncTaskService {
     public void summarize(CollectionSyncTaskEntity task) {
         requireBinding(task);
         var rows = allItems(task.getId());
-        int conflicts = 0, failed = 0, pending = 0, imported = 0, uploaded = 0, unchanged = 0, resolved = 0;
+        int conflicts = 0, failed = 0, retryableFailed = 0;
+        int pending = 0, imported = 0, uploaded = 0, unchanged = 0, resolved = 0;
         for (var row : rows) {
             if (CollectionSyncItemStatus.CONFLICT == row.getStatus()) conflicts++;
-            else if (CollectionSyncItemStatus.FAILED == row.getStatus()) failed++;
-            else if (CollectionSyncItemStatus.DONE != row.getStatus()) pending++;
+            else if (CollectionSyncItemStatus.FAILED == row.getStatus()) {
+                failed++;
+                // 终态失败（条目已被上游删除、重试耗尽）不再算“待恢复”
+                if (!CollectionSyncFailurePolicy.isPermanentErrorCode(row.getErrorCode())) retryableFailed++;
+            } else if (CollectionSyncItemStatus.DONE != row.getStatus()) pending++;
             else {
                 switch (row.getOperation()) {
                     case IMPORT -> imported++;
@@ -191,7 +208,10 @@ public class CollectionSyncTaskService {
         }
         BgmCollectionSyncStatus status = pending > 0 ? BgmCollectionSyncStatus.RUNNING
                 : conflicts > 0 ? BgmCollectionSyncStatus.WAITING_CONFLICT
-                : failed > 0 ? BgmCollectionSyncStatus.PARTIAL_FAILED : BgmCollectionSyncStatus.SUCCESS;
+                : retryableFailed > 0 ? BgmCollectionSyncStatus.PARTIAL_FAILED
+                : failed > 0 ? BgmCollectionSyncStatus.FAILED
+                : BgmCollectionSyncStatus.SUCCESS;
+        boolean terminal = BgmCollectionSyncStatus.SUCCESS == status || BgmCollectionSyncStatus.FAILED == status;
         tasks.updateWithStatusVersion(new LambdaUpdateWrapper<CollectionSyncTaskEntity>()
                 .eq(CollectionSyncTaskEntity::getId, task.getId())
                 .ne(CollectionSyncTaskEntity::getStatus, BgmCollectionSyncStatus.CANCELLED)
@@ -204,8 +224,7 @@ public class CollectionSyncTaskService {
                 .set(CollectionSyncTaskEntity::getResolvedCount, resolved)
                 .set(CollectionSyncTaskEntity::getFailedCount, failed)
                 .set(CollectionSyncTaskEntity::getHeartbeatAt, LocalDateTime.now())
-                .set(CollectionSyncTaskEntity::getFinishedAt,
-                        BgmCollectionSyncStatus.SUCCESS == status ? LocalDateTime.now() : null));
+                .set(CollectionSyncTaskEntity::getFinishedAt, terminal ? LocalDateTime.now() : null));
         changed(task.getUserId());
     }
 

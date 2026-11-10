@@ -127,7 +127,8 @@ public class CollectionSyncItemExecutor {
 
     public void execute(CollectionSyncTaskEntity task, CollectionSyncConflictEntity item) {
         locks.execute(task.getUserId(), item.getSubjectId(), () -> {
-            if (List.of(CollectionSyncItemStatus.DONE, CollectionSyncItemStatus.CONFLICT).contains(item.getStatus())) return null;
+            if (CollectionSyncFailurePolicy.isTerminal(item)) return null;
+            if (item.getNextRetryAt() != null && item.getNextRetryAt().isAfter(LocalDateTime.now())) return null;
             tasks.requireBinding(task);
             var local = writer.find(task.getUserId(), item.getSubjectId());
             if (local != null && Integer.valueOf(UserBgmCollectionEntity.TYPE_CANCELLED).equals(local.getType())) {

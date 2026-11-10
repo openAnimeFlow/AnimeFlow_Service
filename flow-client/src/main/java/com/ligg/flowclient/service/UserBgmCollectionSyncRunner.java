@@ -9,6 +9,7 @@ import com.ligg.flowclient.mapper.CollectionSyncConflictMapper;
 import com.ligg.flowclient.mapper.UserBgmCollectionMapper;
 import com.ligg.common.entity.CollectionSyncTaskEntity;
 import com.ligg.common.entity.CollectionSyncConflictEntity;
+import com.ligg.common.exception.BangumiResourceGoneException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import com.ligg.common.statuenum.BgmCollectionSyncStatus;
@@ -36,6 +37,15 @@ public class UserBgmCollectionSyncRunner {
     private final BangumiOAuthExecutor oauth;
     private final BangumiClient client;
 
+    /** 明细连续失败上限；达到后转为终态，避免无限重放。 */
+    private static final int MAX_ATTEMPTS = 5;
+
+    /** 指数退避基数（毫秒）：60s、120s、240s…。 */
+    private static final long RETRY_BASE_DELAY_MS = 60_000L;
+
+    /** 退避上限（毫秒）。 */
+    private static final long RETRY_MAX_DELAY_MS = 3_600_000L;
+
     @Async("bgmCollectionSyncExecutor")
     public void runTask(Long taskId) {
         run(taskId);
@@ -61,21 +71,16 @@ public class UserBgmCollectionSyncRunner {
                     if (CollectionSyncPhase.SCANNING == task.getPhase()) scan(task);
                     long lastProgress = System.nanoTime();
                     for (var item : tasks.allItems(taskId)) {
-                        if (List.of(CollectionSyncItemStatus.CONFLICT, CollectionSyncItemStatus.DONE)
-                                .contains(item.getStatus())) continue;
+                        if (CollectionSyncFailurePolicy.isTerminal(item)) continue;
+                        // 退避窗口内不重复请求：没有这一步，失败明细会随着 60s 调度被原样重放。
+                        if (item.getNextRetryAt() != null
+                                && item.getNextRetryAt().isAfter(LocalDateTime.now())) continue;
                         tasks.requireBinding(task);
                         try {
                             executor.execute(task, item);
                         } catch (Exception e) {
                             tasks.requireBinding(task);
-
-                            items.update(null, new LambdaUpdateWrapper<CollectionSyncConflictEntity>()
-                                    .eq(CollectionSyncConflictEntity::getId, item.getId())
-                                    .ne(CollectionSyncConflictEntity::getStatus, CollectionSyncItemStatus.DONE)
-                                    .ne(CollectionSyncConflictEntity::getStatus, CollectionSyncItemStatus.CONFLICT)
-                                    .set(CollectionSyncConflictEntity::getStatus, CollectionSyncItemStatus.FAILED)
-                                    .set(CollectionSyncConflictEntity::getErrorCode, "ITEM_RETRY_REQUIRED"));
-                            log.warn("收藏同步明细待重试 taskId={} itemId={} error={}", taskId, item.getId(), e.getClass().getSimpleName());
+                            recordItemFailure(taskId, task, item, e);
                         }
                         heartbeat(task);
                         if (System.nanoTime() - lastProgress >= 1_000_000_000L) {
@@ -100,6 +105,51 @@ public class UserBgmCollectionSyncRunner {
             // Another instance owns this task. Its connection lock must not be released by us.
             log.debug("收藏任务由其他执行器持有 taskId={}", taskId);
         }
+    }
+
+    /**
+     * 记录一次明细失败：终态失败（上游 404/410、重试耗尽）直接收尾，其余进入指数退避。
+     * 终态判定必须落库，否则 {@code selectRecoverable()} 会把这个任务永久当成待恢复任务。
+     */
+    private void recordItemFailure(Long taskId, CollectionSyncTaskEntity task,
+                                   CollectionSyncConflictEntity item, Exception error) {
+        boolean gone = BangumiResourceGoneException.isGone(error);
+        int attempt = (item.getRetryCount() == null ? 0 : item.getRetryCount()) + 1;
+        boolean exhausted = attempt >= MAX_ATTEMPTS;
+        boolean terminal = gone || exhausted;
+        String errorCode = gone ? CollectionSyncFailurePolicy.SUBJECT_GONE
+                : exhausted ? CollectionSyncFailurePolicy.RETRY_EXHAUSTED
+                : CollectionSyncFailurePolicy.RETRY_REQUIRED;
+        LocalDateTime nextRetryAt = terminal ? null : LocalDateTime.now().plusSeconds(backoffSeconds(attempt));
+        items.update(null, new LambdaUpdateWrapper<CollectionSyncConflictEntity>()
+                .eq(CollectionSyncConflictEntity::getId, item.getId())
+                .notIn(CollectionSyncConflictEntity::getStatus,
+                        CollectionSyncItemStatus.DONE, CollectionSyncItemStatus.CONFLICT)
+                .set(CollectionSyncConflictEntity::getStatus, CollectionSyncItemStatus.FAILED)
+                .set(CollectionSyncConflictEntity::getErrorCode, errorCode)
+                .set(CollectionSyncConflictEntity::getRetryCount, attempt)
+                .set(CollectionSyncConflictEntity::getNextRetryAt, nextRetryAt));
+        // 让本轮后续统计看到最新状态，避免同一轮里重复统计为待重试。
+        item.setStatus(CollectionSyncItemStatus.FAILED);
+        item.setErrorCode(errorCode);
+        item.setRetryCount(attempt);
+        item.setNextRetryAt(nextRetryAt);
+        if (terminal) {
+            log.warn("收藏同步明细终止 taskId={} itemId={} subjectId={} reason={} attempt={} error={}",
+                    taskId, item.getId(), item.getSubjectId(), errorCode, attempt, error.getClass().getSimpleName());
+        } else {
+            log.warn("收藏同步明细待重试 taskId={} itemId={} subjectId={} attempt={} nextRetryAt={} error={}",
+                    taskId, item.getId(), item.getSubjectId(), attempt, nextRetryAt,
+                    error.getClass().getSimpleName());
+        }
+        tasks.changed(task.getUserId());
+    }
+
+    /** 指数退避：60s、120s、240s… 封顶 {@link #RETRY_MAX_DELAY_MS}。 */
+    private long backoffSeconds(int attempt) {
+        int shift = Math.min(Math.max(attempt - 1, 0), 10);
+        long delay = RETRY_BASE_DELAY_MS << shift;
+        return Math.min(Math.max(delay, 1_000L), RETRY_MAX_DELAY_MS) / 1_000L;
     }
 
     private void scan(CollectionSyncTaskEntity task) {

@@ -6,6 +6,7 @@ package com.ligg.api.bangumiapi;
 
 import com.ligg.api.config.WebClientConfig;
 import com.ligg.common.apipath.BangumiNextApiPath;
+import com.ligg.common.exception.BangumiResourceGoneException;
 import com.ligg.common.exception.BangumiUpstreamException;
 import com.ligg.common.exception.LoginExpiredException;
 import com.ligg.common.thirdparty.bangumi.enums.SubjectBrowseSort;
@@ -13,6 +14,8 @@ import com.ligg.common.thirdparty.bangumi.request.SearchSubjectsBody;
 import com.ligg.common.thirdparty.bangumi.request.UpdateCollectionBody;
 import com.ligg.common.thirdparty.bangumi.response.*;
 import com.ligg.common.vo.BangumiUserinfoVO;
+import org.jspecify.annotations.NullMarked;
+import org.jspecify.annotations.Nullable;
 import io.netty.handler.timeout.ReadTimeoutException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -29,10 +32,12 @@ import reactor.core.publisher.Mono;
 import java.net.SocketTimeoutException;
 import java.time.Duration;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.TimeoutException;
 
 @Slf4j
 @Service
+@NullMarked
 public class BangumiClientImpl implements BangumiClient {
 
     private final Duration requestTimeout;
@@ -84,7 +89,7 @@ public class BangumiClientImpl implements BangumiClient {
     }
 
     @Override
-    public SubjectsDto getSubjects(SubjectBrowseSort sort, int page, int type, Integer year, Integer month) {
+    public SubjectsDto getSubjects(SubjectBrowseSort sort, int page, int type, @Nullable Integer year, @Nullable Integer month) {
         log.info("获取条目列表 sort={} page={} type={} year={} month={}", sort.getValue(), page, type, year, month);
         return blockBangumi(bangumiNextClient.get()
                 .uri(uriBuilder -> {
@@ -148,7 +153,7 @@ public class BangumiClientImpl implements BangumiClient {
     }
 
     @Override
-    public SubjectCharactersDto getSubjectCharacters(String bgmToken, int subjectId, int limit, int offset, Integer type) {
+    public SubjectCharactersDto getSubjectCharacters(String bgmToken, int subjectId, int limit, int offset, @Nullable Integer type) {
         log.info("获取条目角色 subjectId={} limit={} offset={} type={}", subjectId, limit, offset, type);
         return blockBangumi(bangumiNextClient.get()
                 .uri(uriBuilder -> {
@@ -199,7 +204,7 @@ public class BangumiClientImpl implements BangumiClient {
     }
 
     @Override
-    public CharacterCastsDto getCharacterCasts(int characterId, int limit, int offset, Integer subjectType) {
+    public CharacterCastsDto getCharacterCasts(int characterId, int limit, int offset, @Nullable Integer subjectType) {
         log.info("获取角色出演作品 characterId={} limit={} offset={} subjectType={}",
                 characterId, limit, offset, subjectType);
         return blockBangumi(bangumiNextClient.get()
@@ -254,7 +259,7 @@ public class BangumiClientImpl implements BangumiClient {
     }
 
     @Override
-    public SubjectRelationsDto getSubjectRelations(int subjectId, int limit, int offset, Integer type) {
+    public SubjectRelationsDto getSubjectRelations(int subjectId, int limit, int offset, @Nullable Integer type) {
         log.info("获取条目关联 subjectId={} type={} limit={} offset={}", subjectId, type, limit, offset);
         return blockBangumi(bangumiNextClient.get()
                 .uri(uriBuilder -> {
@@ -306,7 +311,7 @@ public class BangumiClientImpl implements BangumiClient {
     }
 
     @Override
-    public UserCollectionsDto getMeCollections(String accessToken, int subjectType, int type, int limit, int offset) {
+    public UserCollectionsDto getMeCollections(String accessToken, Integer subjectType, int type, int limit, int offset) {
         log.info("获取当前用户收藏 subjectType={} type={} limit={} offset={}", subjectType, type, limit, offset);
         return blockBangumi(bangumiNextClient.get()
                 .uri(uriBuilder -> uriBuilder
@@ -322,7 +327,7 @@ public class BangumiClientImpl implements BangumiClient {
     }
 
     @Override
-    public void updateCollection(String accessToken, int subjectId, UpdateCollectionBody body) {
+    public void updateCollection(String accessToken, Integer subjectId, UpdateCollectionBody body) {
         log.info("更新条目收藏 subjectId={}", subjectId);
         blockBangumi(bangumiNextClient.put()
                 .uri(BangumiNextApiPath.P1_COLLECTION_SUBJECTS + '/' + subjectId)
@@ -334,16 +339,21 @@ public class BangumiClientImpl implements BangumiClient {
 
     private <T> T blockBangumi(Mono<T> mono) {
         try {
-            return mono.timeout(requestTimeout).block();
+            return Objects.requireNonNull(mono.timeout(requestTimeout).block());
         } catch (WebClientResponseException.Unauthorized e) {
             throw new LoginExpiredException(e);
         } catch (WebClientResponseException e) {
-            if (e.getStatusCode().value() == 401) {
+            int status = e.getStatusCode().value();
+            if (status == 401) {
                 throw new LoginExpiredException(e);
             }
+            String responseBody = e.getResponseBodyAsString();
+            if (status == 404 || status == 410) {
+                log.warn("Bangumi 资源不存在（终态）status={} body={}", status, responseBody);
+                throw new BangumiResourceGoneException(status, "Bangumi 资源不存在: " + responseBody, e);
+            }
             if (e.getStatusCode().is4xxClientError()) {
-                String responseBody = e.getResponseBodyAsString();
-                log.warn("Bangumi 请求被拒绝 status={} body={}", e.getStatusCode().value(), responseBody);
+                log.warn("Bangumi 请求被拒绝 status={} body={}", status, responseBody);
                 throw new BangumiUpstreamException("Bangumi 请求参数无效: " + responseBody, e);
             }
             throw e;

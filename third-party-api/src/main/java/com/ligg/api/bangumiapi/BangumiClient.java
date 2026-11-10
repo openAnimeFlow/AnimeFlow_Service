@@ -18,6 +18,7 @@ import com.ligg.common.thirdparty.bangumi.response.SubjectEpisodesDto;
 import com.ligg.common.thirdparty.bangumi.response.SubjectCommentsDto;
 import com.ligg.common.thirdparty.bangumi.response.SubjectRelationsDto;
 import com.ligg.common.thirdparty.bangumi.response.SubjectStaffPersonsDto;
+import org.jspecify.annotations.NonNull;
 import com.ligg.common.thirdparty.bangumi.response.SubjectsDto;
 import com.ligg.common.thirdparty.bangumi.response.TrendingSubjectsDto;
 import com.ligg.common.thirdparty.bangumi.response.UserCollectionsDto;
@@ -139,10 +140,10 @@ public interface BangumiClient {
     /**
      * 获取当前用户的条目收藏
      */
-    UserCollectionsDto getMeCollections(String accessToken, int subjectType, int type, int limit, int offset);
+    UserCollectionsDto getMeCollections(@NonNull String accessToken, @NonNull Integer subjectType, int type, int limit, int offset);
 
     /**
      * 更新当前用户对条目的收藏。
      */
-    void updateCollection(String accessToken, int subjectId, UpdateCollectionBody body);
+    void updateCollection(@NonNull String accessToken, @NonNull Integer subjectId, UpdateCollectionBody body);
 }

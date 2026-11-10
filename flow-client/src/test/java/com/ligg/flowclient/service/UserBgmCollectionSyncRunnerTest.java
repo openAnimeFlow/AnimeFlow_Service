@@ -109,6 +109,59 @@ class UserBgmCollectionSyncRunnerTest {
         verifyNoMoreInteractions(executor);
     }
 
+    @Test void goneSubjectItemBecomesTerminalAndStopsLooping() {
+        task.setPhase(CollectionSyncPhase.APPLYING); task.setStatus(BgmCollectionSyncStatus.RUNNING);
+        var item=new CollectionSyncConflictEntity();
+        item.setStatus(CollectionSyncItemStatus.APPLY_PENDING); item.setSubjectId(480427); item.setTaskId(1L);
+        staged.add(item);
+        doThrow(new com.ligg.common.exception.BangumiResourceGoneException(404,"subject not found",null))
+                .when(executor).execute(task,item);
+
+        runner.runTask(1L);
+
+        assertEquals(CollectionSyncItemStatus.FAILED,item.getStatus());
+        assertEquals(CollectionSyncFailurePolicy.SUBJECT_GONE,item.getErrorCode());
+        assertNull(item.getNextRetryAt(),"终态失败不应再有重试时间");
+        verify(tasks).summarize(task);
+
+        // 下一轮调度必须跳过终态明细，否则就是每 60s 无限重放。
+        reset(executor);
+        runner.runTask(1L);
+        verify(executor,never()).execute(any(),any());
+    }
+
+    @Test void retryableFailureBacksOffBeforeNextAttempt() {
+        task.setPhase(CollectionSyncPhase.APPLYING); task.setStatus(BgmCollectionSyncStatus.RUNNING);
+        var item=new CollectionSyncConflictEntity();
+        item.setStatus(CollectionSyncItemStatus.APPLY_PENDING); item.setSubjectId(43); item.setTaskId(1L);
+        staged.add(item);
+        doThrow(new IllegalStateException("timeout")).when(executor).execute(task,item);
+
+        runner.runTask(1L);
+
+        assertEquals(CollectionSyncItemStatus.FAILED,item.getStatus());
+        assertEquals(CollectionSyncFailurePolicy.RETRY_REQUIRED,item.getErrorCode());
+        assertEquals(1,item.getRetryCount());
+        assertNotNull(item.getNextRetryAt());
+        assertTrue(item.getNextRetryAt().isAfter(java.time.LocalDateTime.now()));
+
+        reset(executor);
+        runner.runTask(1L);
+        verify(executor,never()).execute(any(),any());
+    }
+
+    @Test void terminalErrorCodesAreRecognisedAsPermanent() {
+        assertTrue(CollectionSyncFailurePolicy.isPermanentErrorCode(CollectionSyncFailurePolicy.SUBJECT_GONE));
+        assertTrue(CollectionSyncFailurePolicy.isPermanentErrorCode(CollectionSyncFailurePolicy.RETRY_EXHAUSTED));
+        assertFalse(CollectionSyncFailurePolicy.isPermanentErrorCode(CollectionSyncFailurePolicy.RETRY_REQUIRED));
+        var done=new CollectionSyncConflictEntity(); done.setStatus(CollectionSyncItemStatus.DONE);
+        assertTrue(CollectionSyncFailurePolicy.isTerminal(done));
+        var retryable=new CollectionSyncConflictEntity();
+        retryable.setStatus(CollectionSyncItemStatus.FAILED);
+        retryable.setErrorCode(CollectionSyncFailurePolicy.RETRY_REQUIRED);
+        assertFalse(CollectionSyncFailurePolicy.isTerminal(retryable));
+    }
+
     @Test void runnerHasUnambiguousSpringConstructor() {
         try(var context=new AnnotationConfigApplicationContext()) {
             context.registerBean(CollectionSyncTaskMapper.class,() -> taskMapper);

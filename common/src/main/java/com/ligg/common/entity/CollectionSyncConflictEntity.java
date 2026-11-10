@@ -49,8 +49,12 @@ public class CollectionSyncConflictEntity {
     private CollectionSyncOperation operation;
     /** PLANNED/CONFLICT/RESOLUTION_PENDING/APPLY_PENDING/DONE/FAILED。 */
     private CollectionSyncItemStatus status;
-    /** 明细错误码。 */
+    /** 明细错误码；SUBJECT_GONE / ITEM_RETRY_EXHAUSTED 表示终态，不再重试。 */
     private String errorCode;
+    /** 明细连续失败次数，达到上限后转为终态。 */
+    private Integer retryCount;
+    /** 下一次允许重试的时间，为空表示可立即重试或已终态。 */
+    private LocalDateTime nextRetryAt;
     /** 冲突创建时间。 */
     private LocalDateTime createdAt;
     /** 远端确认完成时间。 */

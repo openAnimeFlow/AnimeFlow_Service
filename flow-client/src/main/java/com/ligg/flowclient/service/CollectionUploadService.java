@@ -5,6 +5,7 @@ import tools.jackson.databind.ObjectMapper;
 import com.ligg.api.bangumiapi.BangumiClient;
 import com.ligg.common.entity.UserBgmCollectionEntity;
 import com.ligg.common.entity.UserOauthEntity;
+import com.ligg.common.exception.BangumiResourceGoneException;
 import com.ligg.common.exception.LoginExpiredException;
 import com.ligg.common.statuenum.CollectionRemoteSyncStatus;
 import com.ligg.common.thirdparty.bangumi.request.UpdateCollectionBody;
@@ -15,6 +16,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 
 import java.time.LocalDateTime;
 import java.util.Objects;
@@ -32,6 +34,9 @@ public class CollectionUploadService {
     private final BangumiClient client;
     private final ObjectMapper json;
 
+    /** 远端上传连续失败上限，达到后终止重试。 */
+    private static final int MAX_ATTEMPTS = 5;
+
     /** 必须在与本地编辑相同的条目级锁下执行。 */
     public CollectionUpdateVo upload(UserBgmCollectionEntity row) {
         return upload(row, false);
@@ -48,6 +53,9 @@ public class CollectionUploadService {
         try {
             var oauth = tokens.findBangumiOauth(row.getUserId());
             if (!sameBinding(row, oauth)) return mark(row, CollectionRemoteSyncStatus.AUTH_REQUIRED);
+            // 上传必须携带用户绑定令牌：缺失说明授权已失效，等用户重新授权而不是按匿名请求继续。
+            if (!StringUtils.hasText(oauth.getAccessToken()))
+                return mark(row, CollectionRemoteSyncStatus.AUTH_REQUIRED);
             var body = writer.readPayload(row.getPendingPayload());
             var detail = oauthExecutor.execute(oauth, token -> client.getSubject(row.getSubjectId(), token));
             var current = remoteFields(detail);
@@ -89,13 +97,22 @@ public class CollectionUploadService {
             return mark(row, CollectionRemoteSyncStatus.SYNCED);
         } catch (LoginExpiredException e) {
             return mark(row, CollectionRemoteSyncStatus.AUTH_REQUIRED);
+        } catch (BangumiResourceGoneException e) {
+            // 条目已被 Bangumi 删除/合并：重试永远不会成功，直接退出 PENDING 队列。
+            if (row.getPendingPayload() == null) row.setPendingPayload(savedPayload);
+            if (row.getRemoteBaseline() == null) row.setRemoteBaseline(savedBaseline);
+            return terminate(row, CollectionSyncFailurePolicy.SUBJECT_GONE, e);
         } catch (RuntimeException e) {
             if (row.getPendingPayload() == null) row.setPendingPayload(savedPayload);
             if (row.getRemoteBaseline() == null) row.setRemoteBaseline(savedBaseline);
-            // 保留本地写入和上传意图，但不记录私有数据或令牌。
-            log.warn("收藏上传待重试 userId={} subjectId={} error={}",
-                    row.getUserId(), row.getSubjectId(), e.getClass().getSimpleName());
             int attempt = (row.getRetryCount() == null ? 0 : row.getRetryCount()) + 1;
+            if (attempt >= MAX_ATTEMPTS) {
+                // 重试次数耗尽同样按终态收尾。
+                return terminate(row, CollectionSyncFailurePolicy.RETRY_EXHAUSTED, e);
+            }
+            // 保留本地写入和上传意图，但不记录私有数据或令牌。
+            log.warn("收藏上传待重试 userId={} subjectId={} attempt={} error={}",
+                    row.getUserId(), row.getSubjectId(), attempt, e.getClass().getSimpleName());
             row.setRetryCount(attempt);
             row.setNextRetryAt(LocalDateTime.now().plusSeconds(Math.min(3600, 30L << Math.min(attempt, 7))));
             row.setRemoteSyncStatus(CollectionRemoteSyncStatus.PENDING);
@@ -105,6 +122,22 @@ public class CollectionUploadService {
             }
             return result(row);
         }
+    }
+
+    /**
+     * 终止远端上传：状态退到 LOCAL_ONLY（不在 PENDING 队列内），保留本地收藏与待上传内容供用户核对。
+     */
+    private CollectionUpdateVo terminate(UserBgmCollectionEntity row, String reason, RuntimeException error) {
+        row.setRemoteSyncStatus(CollectionRemoteSyncStatus.LOCAL_ONLY);
+        row.setNextRetryAt(null);
+        try {
+            persist(row);
+        } catch (RuntimeException storeError) {
+            log.warn("收藏上传终态未回写 subjectId={}", row.getSubjectId());
+        }
+        log.warn("收藏上传已终止 userId={} subjectId={} reason={} error={}",
+                row.getUserId(), row.getSubjectId(), reason, error.getClass().getSimpleName());
+        return result(row);
     }
 
     public CollectionUpdateVo retry(Long userId, int subjectId) {

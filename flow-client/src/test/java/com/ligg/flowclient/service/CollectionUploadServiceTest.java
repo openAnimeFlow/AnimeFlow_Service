@@ -5,6 +5,7 @@ import com.ligg.api.bangumiapi.BangumiClient;
 import com.ligg.common.entity.UserBgmCollectionEntity;
 import com.ligg.common.entity.UserOauthEntity;
 import com.ligg.common.exception.BangumiAuthorizationException;
+import com.ligg.common.exception.BangumiResourceGoneException;
 import com.ligg.common.statuenum.CollectionRemoteSyncStatus;
 import com.ligg.common.thirdparty.bangumi.response.SubjectDetailDto;
 import com.ligg.flowclient.mapper.BangumiSubjectMapper;
@@ -136,6 +137,35 @@ class CollectionUploadServiceTest {
         when(mapper.updateRemoteState(any())).thenReturn(1).thenThrow(new IllegalStateException("database unavailable"));
         assertEquals(CollectionRemoteSyncStatus.PENDING, service.upload(row).remoteSyncStatus());
         assertNotNull(row.getPendingPayload());
+    }
+
+    @Test
+    void goneSubjectTerminatesUploadWithoutRetryWindow() {
+        when(client.getSubject(42, "test-token"))
+                .thenThrow(new BangumiResourceGoneException(404, "subject 42 not found", null));
+        var result = service.upload(row);
+        assertEquals(CollectionRemoteSyncStatus.LOCAL_ONLY, result.remoteSyncStatus());
+        assertNull(row.getNextRetryAt());
+        assertNotNull(row.getPendingPayload());
+    }
+
+    @Test
+    void missingAccessTokenRequiresReauthorizationWithoutUpstreamCall() {
+        var noToken = new UserOauthEntity();
+        noToken.setId(20L); noToken.setPlatformUid(30L);
+        when(tokens.findBangumiOauth(10L)).thenReturn(noToken);
+        assertEquals(CollectionRemoteSyncStatus.AUTH_REQUIRED, service.upload(row).remoteSyncStatus());
+        verifyNoInteractions(client);
+        assertNotNull(row.getPendingPayload());
+    }
+
+    @Test
+    void exhaustedRetriesTerminateUpload() {
+        row.setRetryCount(4);
+        when(client.getSubject(42, "test-token")).thenThrow(new IllegalStateException("timeout"));
+        var result = service.upload(row);
+        assertEquals(CollectionRemoteSyncStatus.LOCAL_ONLY, result.remoteSyncStatus());
+        assertNull(row.getNextRetryAt());
     }
 
     private SubjectDetailDto detail(int type) {

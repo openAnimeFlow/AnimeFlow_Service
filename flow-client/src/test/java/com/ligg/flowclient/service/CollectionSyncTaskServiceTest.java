@@ -14,6 +14,8 @@ import org.mockito.ArgumentCaptor;
 
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.isNull;
@@ -39,7 +41,7 @@ class CollectionSyncTaskServiceTest {
         when(items.selectList(any())).thenReturn(List.of(conflict, failed)).thenReturn(List.of());
         when(tasks.selectById(1L)).thenReturn(task(1L, BgmCollectionSyncStatus.WAITING_CONFLICT));
         when(tasks.selectById(2L)).thenReturn(task(2L, BgmCollectionSyncStatus.SUCCESS));
-        when(tokens.findBangumiOauth(10L)).thenReturn(oauth());
+        when(tokens.findBangumiOauth(10L)).thenReturn(oauthWithToken());
 
         service.dismissItemsForCancelledSubject(10L, 42);
 
@@ -53,6 +55,27 @@ class CollectionSyncTaskServiceTest {
         // 只有仍活动的任务会重新汇总，终态任务跳过。
         verify(tasks, times(1)).updateWithStatusVersion(any());
         verify(events, times(1)).changed(10L);
+    }
+
+    @Test
+    void requireBindingRejectsMissingAccessTokenWithoutCancellingTask() {
+        var task = task(1L, BgmCollectionSyncStatus.RUNNING);
+        // 绑定记录存在但没有令牌：属于需要重新授权，不是“可以匿名继续”。
+        when(tokens.findBangumiOauth(10L)).thenReturn(oauth());
+
+        assertThrows(com.ligg.common.exception.BangumiAuthorizationException.class,
+                () -> service.requireBinding(task));
+        verify(tasks, never()).updateWithStatusVersion(any());
+    }
+
+    @Test
+    void requireBindingReturnsOauthWithAccessToken() {
+        var task = task(1L, BgmCollectionSyncStatus.RUNNING);
+        var bound = oauth();
+        bound.setAccessToken("user-bound-token");
+        when(tokens.findBangumiOauth(10L)).thenReturn(bound);
+
+        assertSame(bound, service.requireBinding(task));
     }
 
     @Test
@@ -95,6 +118,12 @@ class CollectionSyncTaskServiceTest {
         var oauth = new UserOauthEntity();
         oauth.setId(8L);
         oauth.setPlatformUid(99L);
+        return oauth;
+    }
+
+    private static UserOauthEntity oauthWithToken() {
+        var oauth = oauth();
+        oauth.setAccessToken("user-bound-token");
         return oauth;
     }
 }
