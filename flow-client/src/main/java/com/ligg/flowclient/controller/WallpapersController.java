@@ -37,16 +37,18 @@ public class WallpapersController {
     private final WallpaperService wallpaperService;
     private final JwtTokenService jwtTokenService;
 
-    /** 查询当前用户是否收藏该壁纸集合。 */
-    @GetMapping("/favorites/{subjectId}")
-    public Result<Boolean> isFavorite(
+    /** 用户收藏的壁纸 */
+    @GetMapping("/favorites")
+    public Result<PageResponse<WallpapersVo>> favorites(
             @RequestAttribute(AuthorizationInterceptor.ACCESS_TOKEN_REQUEST_ATTRIBUTE) String accessToken,
-            @PathVariable @Min(value = 1, message = "参数不合法") int subjectId) {
+            @RequestParam(defaultValue = "1") @Min(value = 1, message = "参数不合法") int page,
+            @RequestParam(defaultValue = "20")
+            @Min(value = 1, message = "参数不合法") @Max(value = 50, message = "参数不合法") int pageSize) {
         return Result.success(ResponseCode.SUCCESS,
-                wallpaperService.isFavorite(jwtTokenService.validateAccessToken(accessToken), subjectId));
+                wallpaperService.getFavoriteWallpapers(jwtTokenService.validateAccessToken(accessToken), page, pageSize));
     }
 
-    /** 收藏当前用户的壁纸集合（按番剧条目）。 */
+    /** 收藏当前用户的壁纸 */
     @PutMapping("/favorites/{subjectId}")
     public Result<String> favorite(
             @RequestAttribute(AuthorizationInterceptor.ACCESS_TOKEN_REQUEST_ATTRIBUTE) String accessToken,

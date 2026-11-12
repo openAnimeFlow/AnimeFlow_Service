@@ -47,11 +47,18 @@ public class WallpaperServiceImpl implements WallpaperService {
     }
 
     @Override
-    public boolean isFavorite(long userId, int subjectId) {
-        return favoriteMapper.exists(new LambdaQueryWrapper<UserWallpaperFavoriteEntity>()
-                .eq(UserWallpaperFavoriteEntity::getUserId, userId)
-                .eq(UserWallpaperFavoriteEntity::getSubjectId, subjectId)
-                .eq(UserWallpaperFavoriteEntity::getStatus, 1));
+    public PageResponse<WallpapersVo> getFavoriteWallpapers(long userId, int page, int pageSize) {
+        long total = favoriteMapper.selectCount(
+                new LambdaQueryWrapper<UserWallpaperFavoriteEntity>()
+                        .eq(UserWallpaperFavoriteEntity::getUserId, userId)
+                        .eq(UserWallpaperFavoriteEntity::getStatus, 1)
+        );
+        long offset = (page - 1L) * pageSize;
+        List<SubjectWallpaperRow> rows = offset >= total ? List.of()
+                : favoriteMapper.selectFavorites(userId, pageSize, offset);
+        List<WallpapersVo> items = rows.stream().map(this::toItem).toList();
+        items.forEach(item -> item.setFavorite(true));
+        return new PageResponse<>(items, page, total);
     }
 
     /** 只读取已缓存的图片 */

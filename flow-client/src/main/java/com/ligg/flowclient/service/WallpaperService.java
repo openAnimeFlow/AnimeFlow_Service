@@ -12,9 +12,10 @@ public interface WallpaperService {
 
     PageResponse<WallpapersVo> getRecommendedWallpapers(int subjectId, int page, int pageSize, @Nullable Long userId);
 
+    PageResponse<WallpapersVo> getFavoriteWallpapers(long userId, int page, int pageSize);
+
     void favorite(@NotNull long userId, @NotNull int subjectId);
 
     void unfavorite(@NotNull long userId, @NotNull int subjectId);
 
-    boolean isFavorite(long userId, int subjectId);
 }
