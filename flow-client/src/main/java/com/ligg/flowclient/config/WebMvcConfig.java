@@ -49,7 +49,8 @@ public class WebMvcConfig implements WebMvcConfigurer {
                         "/api/v1/users/**",
                         "/api/v1/account/logout",
                         "/api/v1/account/oauth/**",
-                        "/api/v1/account/email/bind"
+                        "/api/v1/account/email/bind",
+                        "/api/wallpapers/favorites/**"
                 )
                 .excludePathPatterns(
                         "/api/forum/comment/list",
@@ -66,6 +67,8 @@ public class WebMvcConfig implements WebMvcConfigurer {
                 .addPathPatterns(
                         "/api/v1/bangumi/subjects/**",
                         "/api/v1/bangumi/search/subjects",
+                        "/api/wallpapers",
+                        "/api/wallpapers/recommend",
                         "/api/v1/presence/**")
                 .order(3);
     }
