@@ -8,6 +8,7 @@ import com.ligg.flowclient.service.PresenceService;
 import com.ligg.flowclient.service.PresenceSseService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.jspecify.annotations.NonNull;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -34,7 +35,7 @@ public class PresenceController {
     private final PresenceSseService presenceSseService;
 
     @PutMapping("/{presenceId}")
-    public ResponseEntity<Void> heartbeat(
+    public ResponseEntity<@NonNull Void> heartbeat(
             @Valid @RequestBody PresenceHeartbeatDto body,
             @PathVariable String presenceId,
             @RequestAttribute(
@@ -52,30 +53,30 @@ public class PresenceController {
 
     @DeleteMapping("/{presenceId}")
     @IpEndpointRateLimit(keyPrefix = "animeflow:presence:offline:ip:", seconds = 10, maxRequests = 5)
-    public ResponseEntity<Void> offline(@PathVariable String presenceId) {
+    public ResponseEntity<@NonNull Void> offline(@PathVariable String presenceId) {
         presenceService.offline(presenceId);
         return ResponseEntity.noContent().build();
     }
 
     @GetMapping(value = "/online-count", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    public ResponseEntity<SseEmitter> onlineCount() {
+    public ResponseEntity<@NonNull SseEmitter> onlineCount() {
         return sseResponse(presenceSseService.subscribeOnlineCount());
     }
 
     @GetMapping(value = "/subjects/{subjectId}/online-count",
             produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    public ResponseEntity<SseEmitter> subjectOnlineCount(
+    public ResponseEntity<@NonNull SseEmitter> subjectOnlineCount(
             @PathVariable int subjectId,
             @RequestParam(required = false) String presenceId) {
         return sseResponse(presenceSseService.subscribeSubjectOnlineCount(subjectId, presenceId));
     }
 
     @GetMapping(value = "/watching-subjects", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    public ResponseEntity<SseEmitter> watchingSubjects() {
+    public ResponseEntity<@NonNull SseEmitter> watchingSubjects() {
         return sseResponse(presenceSseService.subscribeWatchingSubjects());
     }
 
-    private static ResponseEntity<SseEmitter> sseResponse(SseEmitter emitter) {
+    private static ResponseEntity<@NonNull SseEmitter> sseResponse(SseEmitter emitter) {
         return ResponseEntity.ok()
                 .contentType(MediaType.TEXT_EVENT_STREAM)
                 .header("Cache-Control", "no-cache, no-transform")

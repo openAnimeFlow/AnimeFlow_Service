@@ -5,6 +5,7 @@ import com.ligg.flowclient.module.vo.OnlineCountVo;
 import com.ligg.flowclient.module.vo.WatchingSubjectVo;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
+import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.connection.Message;
 import org.springframework.data.redis.connection.MessageListener;
@@ -36,6 +37,9 @@ import java.util.concurrent.atomic.AtomicReference;
 public class PresenceSseService implements MessageListener {
 
     public static final String CHANNEL = Constants.PRESENCE_CHANGED_CHANNEL;
+
+    private static final String ONLINE_COUNT_EVENT = "online-count";
+    private static final String SUBJECT_ONLINE_COUNT_EVENT = "subject-online-count";
 
     private static final long FLUSH_INTERVAL_MILLIS = 250L;
     private static final long FALLBACK_REFRESH_SECONDS = 30L;
@@ -102,7 +106,7 @@ public class PresenceSseService implements MessageListener {
     public SseEmitter subscribeOnlineCount() {
         SseEmitter emitter = register(onlineCountEmitters, null);
         enqueueSnapshot(emitter, delivery ->
-                delivery.sendIfChanged("online-count", getOnlineCountSnapshot()));
+                delivery.sendIfChanged(ONLINE_COUNT_EVENT, getOnlineCountSnapshot()));
         return emitter;
     }
 
@@ -119,13 +123,13 @@ public class PresenceSseService implements MessageListener {
         SseEmitter emitter = register(emitters, excludePresenceId);
         subjectOnlineCountSnapshotDirty.add(subjectId);
         enqueueSnapshot(emitter, delivery -> delivery.emitter.send(SseEmitter.event()
-                .name("subject-online-count")
+                .name(SUBJECT_ONLINE_COUNT_EVENT)
                 .data(presenceService.subjectOnlineCount(subjectId, excludePresenceId))));
         return emitter;
     }
 
     @Override
-    public void onMessage(Message message, byte[] pattern) {
+    public void onMessage(Message message, byte @Nullable [] pattern) {
         invalidateSnapshots();
     }
 
@@ -207,7 +211,7 @@ public class PresenceSseService implements MessageListener {
             return;
         }
         onlineCountEmitters.forEach(emitter -> enqueueSnapshot(emitter,
-                delivery -> delivery.sendIfChanged("online-count", snapshot)));
+                delivery -> delivery.sendIfChanged(ONLINE_COUNT_EVENT, snapshot)));
     }
 
     private void sendWatchingSubjectsSnapshot() {
@@ -250,7 +254,7 @@ public class PresenceSseService implements MessageListener {
                 presenceService.subjectOnlineCounts(subjectId, excludedIds);
         subscribers.forEach(emitter -> enqueueSnapshot(emitter, delivery ->
                 delivery.emitter.send(SseEmitter.event()
-                        .name("subject-online-count")
+                        .name(SUBJECT_ONLINE_COUNT_EVENT)
                         .data(snapshots.forPresence(excludedByEmitter.get(emitter))))));
     }
 
