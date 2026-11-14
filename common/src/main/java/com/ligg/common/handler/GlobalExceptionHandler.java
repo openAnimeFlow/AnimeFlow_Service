@@ -29,6 +29,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.async.AsyncRequestTimeoutException;
 import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
@@ -47,6 +48,7 @@ import org.springframework.web.util.DisconnectedClientHelper;
 public class GlobalExceptionHandler {
 
     @ExceptionHandler({NoHandlerFoundException.class, NoResourceFoundException.class})
+    @ResponseStatus(HttpStatus.NOT_FOUND)
     public Result<Void> handleNotFound(Exception e) {
         log.debug("请求资源不存在: {}", e.getMessage());
         return Result.error(ResponseCode.NOT_FOUND);
