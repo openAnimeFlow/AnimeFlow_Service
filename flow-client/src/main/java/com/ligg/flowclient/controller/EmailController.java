@@ -4,7 +4,6 @@
  */
 package com.ligg.flowclient.controller;
 
-import com.ligg.api.resend.ResendClient;
 import com.ligg.common.constants.Constants;
 import com.ligg.common.exception.VerificationCodeException;
 import com.ligg.common.response.Result;
@@ -21,7 +20,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.security.SecureRandom;
-import java.util.concurrent.TimeUnit;
+import java.time.Duration;
 
 @RestController
 @RequiredArgsConstructor
@@ -31,8 +30,6 @@ public class EmailController {
     private static final int CODE_EXPIRE_MINUTES = 6;
 
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
-
-    private final ResendClient resendClient;
 
     private final RedisTemplate<String, Object> redisTemplate;
 
@@ -55,12 +52,11 @@ public class EmailController {
         emailService.checkSendCooldown(email);
 
         String code = String.format("%06d", SECURE_RANDOM.nextInt(1_000_000));
-        String emailId = resendClient.sendEmail(email, code, CODE_EXPIRE_MINUTES);
+        String emailId = emailService.sendEmail(email, code, CODE_EXPIRE_MINUTES);
         redisTemplate.opsForValue().set(
                 Constants.EMAIL_VERIFICATION_KEY + ':' + email,
                 code,
-                CODE_EXPIRE_MINUTES,
-                TimeUnit.MINUTES
+                Duration.ofMinutes(CODE_EXPIRE_MINUTES)
         );
         emailService.markSendSuccess(email);
         return Result.success(ResponseCode.SUCCESS, emailId);

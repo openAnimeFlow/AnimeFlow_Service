@@ -11,10 +11,10 @@ AnimeFlow 客户端的后端服务，基于 **Spring Boot 4.1.1 / Jackson 3** �
 | 模块 | 说明 |
 |------|------|
 | **common** | 公共实体、DTO/VO、常量、异常、Bangumi 上游模型等，被各业务模块依赖。 |
-| **third-party-api** | 第三方 HTTP 客户端封装：`BangumiClient`（next.bgm.tv）、`BgmTvClient`（bgm.tv 页面）、`DandanplayClient`、`ResendClient` 等。 |
+| **third-party-api** | 第三方 HTTP 客户端封装：`BangumiClient`（next.bgm.tv）、`BgmTvClient`（bgm.tv 页面）、`DandanplayClient` 等。 |
 | **flow-client** | 面向客户端的 REST API：账户/OAuth、Bangumi 元数据代理、弹幕、论坛评论、邮件验证等。 |
 | **flow-scheduler** | 定时任务：Bangumi Archive 离线数据同步等。详见 [flow-scheduler/README.md](flow-scheduler/README.md)。 |
-| **flow-bootstrap** | **唯一启动入口**：`AnimeFlowApplication` 扫描 `com.ligg` 下全部 Spring 组件；可执行 fat jar 由此模块构建。 |
+| **flow-bootstrap** | **唯一启动入口**：`AnimeFlowApplication` 扫描 `com.ligg` 下的 Spring 组件；可执行 fat jar 由此模块构建。 |
 
 构建顺序见根 `pom.xml` 的 `<modules>` 声明：`common` → `third-party-api` → `flow-client` / `flow-scheduler` → `flow-bootstrap`。
 
@@ -25,17 +25,17 @@ AnimeFlow 客户端的后端服务，基于 **Spring Boot 4.1.1 / Jackson 3** �
 - **JDK 25**
 - **MySQL 8**（库名默认 `anime_flow`）
 - **Redis**（Flow Token、限流、Bangumi Archive 同步锁与状态等）
-- 可选：Resend 账号（邮件验证码）、Bangumi OAuth 应用、弹弹 Play 应用凭证
+- 邮件验证码使用 SMTP。Bangumi OAuth 应用和弹弹 Play 应用凭证按需配置。
 
 ## Spring Boot 4 / Jackson 3
 
 - 使用 Spring Boot 4 starter、MyBatis-Plus 3.5.17 Boot 4 starter 和 Redisson 4.8.0，Jackson 版本由 Spring Boot BOM 管理。
 - JSON 读写使用 `tools.jackson.*`，Redis 使用 `JacksonJsonRedisSerializer`，MyBatis JSON 映射使用 `Jackson3TypeHandler`。不引入 Jackson 2 core/databind 或兼容模块。
 - `com.fasterxml.jackson.annotation.*` 是 Jackson 3 继续使用的注解包，保留这些注解。
-- JWT 显式使用 Jackson 3 序列化器；Resend 和 TMDb 请求使用 WebClient。TMDb SDK 仅保留响应模型，不使用其 HTTP/Jackson 2 实现。
+- JWT 显式使用 Jackson 3 序列化器。TMDb 请求通过 WebClient 发送，TMDb SDK 提供响应模型。
 - Bangumi Data 逐条流式导入只在读取单个元素时关闭尾随 token 检查，其他 JSON 解析保留 Jackson 3 默认行为。
 
-使用 JDK 25 执行 `mvn clean verify`。配置 `REDIS_TEST_EXECUTABLE` 为本机 `redis-server` 可执行文件的绝对路径后，还会运行隔离 Redis JWT 测试和完整应用上下文测试（H2 + 随机端口 Redis），不依赖生产数据库。未配置时这些测试会跳过。
+使用 JDK 25 执行 `mvn clean verify`。将 `REDIS_TEST_EXECUTABLE` 设为本机 `redis-server` 可执行文件的绝对路径，即可运行使用独立 Redis 实例的 JWT 测试。
 
 ```powershell
 $env:REDIS_TEST_EXECUTABLE = 'C:\path\to\redis-server.exe'
@@ -83,13 +83,21 @@ JWT_SECRET=your_jwt_secret
 # 弹弹 Play（弹幕搜索等，可选）
 DANDANPLAY_ID=
 DANDANPLAY_SECRET=
-
-# Resend 邮件（注册/登录验证码，可选）
-RESEND_API_KEY=
-RESEND_DOMAIN=
 ```
 
 数据库连接可在 `flow-bootstrap/src/main/resources/application.yaml` 中修改 `spring.datasource.*`。
+
+验证码邮件通过 SMTP 发送。在 `.env` 中填写 SMTP 服务商提供的服务器、端口、登录名、认证凭据，以及该服务商允许使用的发件地址。
+
+```properties
+spring.mail.host=smtp.example.com
+spring.mail.port=587
+spring.mail.username=your_smtp_username
+spring.mail.password=your_smtp_credential
+anime-flow.email.smtp.from=mailer@example.com
+```
+
+默认启用 SMTP 认证并要求 STARTTLS。可根据服务商要求调整 `flow-bootstrap/src/main/resources/application.yaml` 中的 `spring.mail.properties`。
 
 ### 3. 构建与运行
 
@@ -190,7 +198,7 @@ anime_flow_service/
 ```
 
 - 启动类：`com.ligg.flow_bootstrap.AnimeFlowApplication`
-- `@ComponentScan("com.ligg")` + `@MapperScan("com.ligg.**.mapper")` 装配全部模块
+- `@ComponentScan` 和 `@MapperScan` 装配各模块的 Spring 组件与 Mapper
 
 ---
 

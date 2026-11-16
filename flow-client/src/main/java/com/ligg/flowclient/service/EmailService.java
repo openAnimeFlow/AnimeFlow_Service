@@ -4,6 +4,10 @@ import jakarta.validation.constraints.NotBlank;
 
 public interface EmailService {
 
+    /**
+     * 发送验证码邮件并返回 Message-ID。
+     */
+    String sendEmail(@NotBlank String email, @NotBlank String code, int expireMinutes);
 
     /**
      * 校验邮箱验证码，通过后删除 Redis 中的验证码（一次性）。

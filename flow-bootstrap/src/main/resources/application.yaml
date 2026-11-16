@@ -10,6 +10,15 @@ spring:
       enabled: true
   config:
     import: optional:file:.env[.properties]
+  mail:
+    properties:
+      "[mail.smtp.connectiontimeout]": 5000
+      "[mail.smtp.timeout]": 10000
+      "[mail.smtp.writetimeout]": 10000
+      "[mail.smtp.ssl.checkserveridentity]": true
+      "[mail.smtp.auth]": true
+      "[mail.smtp.starttls.enable]": true
+      "[mail.smtp.starttls.required]": true
   servlet:
     multipart:
       max-request-size: 10MB
@@ -119,10 +128,6 @@ anime-flow:
       batch-size: 100
       initial-delay-ms: 300000
       interval-ms: 86400000
-
-  resend:
-    api_key: ${RESEND_API_KEY}
-    domain: ${RESEND_DOMAIN}
 
   jwt:
     secret: ${JWT_SECRET}
