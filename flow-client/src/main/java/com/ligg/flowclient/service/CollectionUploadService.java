@@ -50,6 +50,7 @@ public class CollectionUploadService {
         if (mapper.countActiveSyncTasks(row.getUserId(), row.getSubjectType()) > 0) return result(row);
         String savedPayload = row.getPendingPayload();
         String savedBaseline = row.getRemoteBaseline();
+        String savedComment = row.getComment();
         try {
             var oauth = tokens.findBangumiOauth(row.getUserId());
             if (!sameBinding(row, oauth)) return mark(row, CollectionRemoteSyncStatus.AUTH_REQUIRED);
@@ -60,10 +61,11 @@ public class CollectionUploadService {
             var detail = oauthExecutor.execute(oauth, token -> client.getSubject(row.getSubjectId(), token));
             var current = remoteFields(detail);
             if (detail.getInterest() == null && body.getType() == null) body.setType(row.getType());
+            boolean needsUpload = !matches(body, current);
             // 如果在记录远端基线前崩溃，就无法证明当前远端值是旧数据。
             if (recovered && row.getRemoteBaseline() == null && detail.getInterest() != null
-                    && !matches(body, current)) return mark(row, CollectionRemoteSyncStatus.CONFLICT);
-            if (row.getRemoteBaseline() != null && !matches(body, current)
+                    && needsUpload) return mark(row, CollectionRemoteSyncStatus.CONFLICT);
+            if (row.getRemoteBaseline() != null && needsUpload
                     && !sameEditedFields(body, writer.readPayload(row.getRemoteBaseline()), current)) {
                 return mark(row, CollectionRemoteSyncStatus.CONFLICT);
             }
@@ -76,7 +78,7 @@ public class CollectionUploadService {
             savedBaseline = row.getRemoteBaseline();
             if (!sameBinding(row, tokens.findBangumiOauth(row.getUserId())))
                 return mark(row, CollectionRemoteSyncStatus.AUTH_REQUIRED);
-            if (!matches(body, current)) {
+            if (needsUpload) {
                 oauthExecutor.execute(oauth, token -> {
                     client.updateCollection(token, row.getSubjectId(), body);
                     return null;
@@ -88,6 +90,7 @@ public class CollectionUploadService {
             if (detail.getInterest() == null || !matches(body, remoteFields(detail))) {
                 return mark(row, CollectionRemoteSyncStatus.CONFLICT);
             }
+            if (body.getComment() != null) row.setComment(detail.getInterest().getComment());
             row.setBgmInterestId(detail.getInterest().getId());
             row.setBgmUpdatedAt(detail.getInterest().getUpdatedAt());
             row.setSyncTime(LocalDateTime.now());
@@ -103,6 +106,7 @@ public class CollectionUploadService {
             if (row.getRemoteBaseline() == null) row.setRemoteBaseline(savedBaseline);
             return terminate(row, CollectionSyncFailurePolicy.SUBJECT_GONE, e);
         } catch (RuntimeException e) {
+            row.setComment(savedComment);
             if (row.getPendingPayload() == null) row.setPendingPayload(savedPayload);
             if (row.getRemoteBaseline() == null) row.setRemoteBaseline(savedBaseline);
             int attempt = (row.getRetryCount() == null ? 0 : row.getRetryCount()) + 1;
@@ -202,7 +206,7 @@ public class CollectionUploadService {
     private boolean matches(UpdateCollectionBody expected, UpdateCollectionBody actual) {
         JsonNode expectedJson = json.valueToTree(expected), actualJson = json.valueToTree(actual);
         for (var field : expectedJson.properties()) {
-            if (!CollectionFieldComparison.same(field.getKey(), field.getValue(), actualJson.get(field.getKey()))) return false;
+            if (CollectionFieldComparison.matchesWriteResult(field.getKey(), field.getValue(), actualJson.get(field.getKey()))) return false;
         }
         return true;
     }

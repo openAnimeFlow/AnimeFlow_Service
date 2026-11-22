@@ -80,6 +80,33 @@ class CollectionUploadServiceTest {
     }
 
     @Test
+    void uploadAcceptsBangumiReplacingSupplementaryCharactersWithQuestionMarks() {
+        row.setComment("hello \uD83D\uDE05\uD83D\uDE2A");
+        row.setPendingPayload("{\"type\":3,\"comment\":\"hello \uD83D\uDE05\uD83D\uDE2A\"}");
+        var confirmed = detail(3);
+        confirmed.getInterest().setComment("hello ??");
+        when(client.getSubject(42, "test-token")).thenReturn(detail(1), confirmed);
+        var result = service.upload(row);
+        assertEquals(CollectionRemoteSyncStatus.SYNCED, result.remoteSyncStatus());
+        assertEquals("hello ??", row.getComment());
+        assertNull(row.getPendingPayload());
+        verify(client).updateCollection(eq("test-token"), eq(42),
+                argThat(body -> "hello \uD83D\uDE05\uD83D\uDE2A".equals(body.getComment())));
+    }
+
+    @Test
+    void differentCommentTextAfterUploadStillConflicts() {
+        row.setComment("hello \uD83D\uDE05");
+        row.setPendingPayload("{\"type\":3,\"comment\":\"hello \uD83D\uDE05\"}");
+        var changed = detail(3);
+        changed.getInterest().setComment("different ?");
+        when(client.getSubject(42, "test-token")).thenReturn(detail(1), changed);
+        assertEquals(CollectionRemoteSyncStatus.CONFLICT, service.upload(row).remoteSyncStatus());
+        assertEquals("hello \uD83D\uDE05", row.getComment());
+        assertNotNull(row.getPendingPayload());
+    }
+
+    @Test
     void reorderedTagsDoNotCauseConflictAfterUpload() {
         row.setPendingPayload("{\"type\":3,\"tags\":[\"B\",\"A\"]}");
         var confirmed = detail(3);

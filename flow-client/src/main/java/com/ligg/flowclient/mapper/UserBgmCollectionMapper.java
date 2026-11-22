@@ -20,7 +20,16 @@ public interface UserBgmCollectionMapper extends BaseMapper<UserBgmCollectionEnt
 
     List<UserBgmCollectionEntity> selectPendingUploads();
 
-    @Select("SELECT COUNT(*) FROM user_bgm_collection_sync_item i JOIN user_bgm_collection_sync_task t ON t.id=i.task_id WHERE i.user_id=#{userId} AND i.subject_id=#{subjectId} AND i.status IN ('CONFLICT','RESOLUTION_PENDING','APPLY_PENDING','FAILED') AND t.status NOT IN ('CANCELLED','SUCCESS')")
+    @Select("""
+            SELECT COUNT(*)
+            FROM user_bgm_collection_sync_item i
+            JOIN user_bgm_collection_sync_task t ON t.id = i.task_id
+            WHERE i.user_id = #{userId} AND i.subject_id = #{subjectId}
+              AND i.status IN ('CONFLICT', 'RESOLUTION_PENDING', 'APPLY_PENDING', 'FAILED')
+              AND t.status NOT IN ('CANCELLED', 'SUCCESS')
+              AND NOT (t.status = 'FAILED' AND i.status = 'FAILED'
+                       AND COALESCE(i.error_code, '') = 'BANGUMI_COMMENT_UNSUPPORTED')
+            """)
     long countBlockedSyncItems(@Param("userId") Long userId, @Param("subjectId") int subjectId);
 
     @Select("SELECT COUNT(*) FROM user_bgm_collection_sync_task WHERE user_id=#{userId} AND subject_type=#{subjectType} AND status IN ('QUEUED','RUNNING','PARTIAL_FAILED')")

@@ -297,4 +297,33 @@ class CollectionSyncItemExecutorTest {
         assertEquals(CollectionSyncItemStatus.CONFLICT,item.getStatus()); assertNull(item.getDesiredPayload());
         verify(client,never()).updateCollection(anyString(),anyInt(),any());
     }
+
+    @Test void conflictResolutionAcceptsBangumiCommentReplacement() {
+        row.setComment("hello \uD83D\uDE2A");
+        row.setPendingPayload("{\"comment\":\"hello \uD83D\uDE2A\"}");
+        service.execute(task,item);
+        service.resolve(10L,1L,2L,item.getConflictVersion(),3);
+        doAnswer(call -> {
+            UpdateCollectionBody sent = call.getArgument(2);
+            assertEquals("hello \uD83D\uDE2A", sent.getComment());
+            remote.getInterest().setType(sent.getType());
+            remote.getInterest().setComment("hello ?");
+            return null;
+        }).when(client).updateCollection(anyString(), anyInt(), any());
+        service.execute(task,item);
+        assertEquals(CollectionSyncItemStatus.DONE,item.getStatus());
+        assertNull(item.getErrorCode());
+        assertEquals("hello ?",row.getComment());
+        assertNull(row.getPendingPayload());
+    }
+
+    @Test void commentReplacementStillInvalidatesAnOldConflictSnapshot() {
+        remote.getInterest().setComment("hello \uD83D\uDE2A");
+        service.execute(task,item);
+        remote.getInterest().setComment("hello ?");
+        assertThrows(IllegalArgumentException.class,
+                () -> service.resolve(10L,1L,2L,item.getConflictVersion(),3));
+        assertEquals(CollectionSyncItemStatus.CONFLICT,item.getStatus());
+        verify(client,never()).updateCollection(anyString(),anyInt(),any());
+    }
 }

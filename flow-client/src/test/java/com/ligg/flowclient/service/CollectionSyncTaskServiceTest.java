@@ -1,19 +1,25 @@
 package com.ligg.flowclient.service;
 
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.ligg.common.entity.CollectionSyncConflictEntity;
 import com.ligg.common.entity.CollectionSyncTaskEntity;
 import com.ligg.common.entity.UserOauthEntity;
 import com.ligg.common.statuenum.BgmCollectionSyncStatus;
 import com.ligg.common.statuenum.CollectionSyncItemStatus;
 import com.ligg.common.statuenum.CollectionSyncOperation;
+import com.ligg.common.statuenum.CollectionSyncTaskErrorCode;
 import com.ligg.flowclient.mapper.CollectionSyncConflictMapper;
 import com.ligg.flowclient.mapper.CollectionSyncTaskMapper;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeAll;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.mockito.ArgumentCaptor;
 
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -27,12 +33,37 @@ import static org.mockito.Mockito.when;
 
 class CollectionSyncTaskServiceTest {
 
+    @BeforeAll
+    static void initTableInfo() {
+        var assistant = new MapperBuilderAssistant(new MybatisConfiguration(), "");
+        TableInfoHelper.initTableInfo(assistant, CollectionSyncConflictEntity.class);
+        TableInfoHelper.initTableInfo(assistant, CollectionSyncTaskEntity.class);
+    }
+
     private final CollectionSyncTaskMapper tasks = mock(CollectionSyncTaskMapper.class);
     private final CollectionSyncConflictMapper items = mock(CollectionSyncConflictMapper.class);
     private final BangumiOAuthTokenService tokens = mock(BangumiOAuthTokenService.class);
     private final CollectionSyncEvents events = mock(CollectionSyncEvents.class);
     private final CollectionSyncTaskService service = new CollectionSyncTaskService(
             tasks, items, mock(CollectionWriteLock.class), tokens, events);
+
+    @Test
+    void cancelledTasksHideHistoricalConflicts() {
+        var cancelled = task(298L, BgmCollectionSyncStatus.CANCELLED);
+        cancelled.setErrorCode(CollectionSyncTaskErrorCode.SYNC_BINDING_CHANGED);
+        cancelled.setConflictCount(2);
+        when(tasks.selectLatest(10L)).thenReturn(cancelled);
+        when(tasks.selectOwned(10L, 298L)).thenReturn(cancelled);
+
+        assertEquals(0, service.status(10L).getPendingConflictCount());
+        var legacy = service.legacyStatus(10L);
+        assertEquals(BgmCollectionSyncStatus.FAILED, legacy.getStatus());
+        assertEquals(0, legacy.getPendingConflictCount());
+        assertEquals(List.of(), service.conflicts(10L, 298L, 0, 20));
+        assertThrows(IllegalArgumentException.class, () -> service.requireBinding(cancelled));
+        assertEquals(2, cancelled.getConflictCount());
+        verify(tasks, never()).updateWithStatusVersion(any());
+    }
 
     @Test
     void dismissItemsForCancelledSubjectClosesOpenItemsAndResummarizesActiveTasks() {

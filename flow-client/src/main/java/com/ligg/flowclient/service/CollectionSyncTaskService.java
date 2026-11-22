@@ -85,6 +85,9 @@ public class CollectionSyncTaskService {
      * 因此放在这里而不是通用 Client 或 OAuth 执行器里。
      */
     public UserOauthEntity requireBinding(CollectionSyncTaskEntity task) {
+        if (BgmCollectionSyncStatus.CANCELLED == task.getStatus()) {
+            throw new IllegalArgumentException(CollectionSyncTaskErrorCode.SYNC_BINDING_CHANGED.toString());
+        }
         var oauth = tokens.findBangumiOauth(task.getUserId());
         if (!sameBinding(task, oauth)) {
             cancel(task);
@@ -117,6 +120,7 @@ public class CollectionSyncTaskService {
 
     public List<CollectionConflictVo> conflicts(Long userId, Long taskId, int offset, int limit) {
         var task = owned(userId, taskId);
+        if (BgmCollectionSyncStatus.CANCELLED == task.getStatus()) return List.of();
         requireBinding(task);
         return items.selectConflicts(userId, taskId, Math.min(Math.max(limit,1),100), Math.max(offset,0))
                 .stream().map(item -> {
@@ -262,7 +266,9 @@ public class CollectionSyncTaskService {
         vo.setPhase(task.getPhase() == null ? null : task.getPhase().name());
         vo.setTotalCount(task.getTotalCount()); vo.setImportedCount(task.getImportedCount());
         vo.setUploadedCount(task.getUploadedCount()); vo.setUnchangedCount(task.getUnchangedCount());
-        vo.setPendingConflictCount(task.getConflictCount()); vo.setFailedCount(task.getFailedCount());
+        // Cancelled tasks keep their history, but those conflicts no longer block a new sync.
+        vo.setPendingConflictCount(task.getStatus() == BgmCollectionSyncStatus.CANCELLED ? 0 : zero(task.getConflictCount()));
+        vo.setFailedCount(task.getFailedCount());
         vo.setStatusVersion(task.getStatusVersion());
         vo.setSyncedCount(zero(task.getImportedCount())+zero(task.getUploadedCount())
                 +zero(task.getUnchangedCount())+zero(task.getResolvedCount()));

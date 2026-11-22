@@ -19,6 +19,7 @@
     <update id="updateRemoteState">
         UPDATE user_bgm_collection SET bgm_interest_id=#{row.bgmInterestId},
             bgm_updated_at=#{row.bgmUpdatedAt}, sync_time=#{row.syncTime},
+            <if test="row.remoteSyncStatus.name() == 'SYNCED'">comment=#{row.comment},</if>
             pending_payload=#{row.pendingPayload}, remote_baseline=#{row.remoteBaseline},
             remote_sync_status=#{row.remoteSyncStatus}, retry_count=#{row.retryCount},
             next_retry_at=#{row.nextRetryAt}

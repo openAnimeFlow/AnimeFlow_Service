@@ -98,7 +98,7 @@ public class CollectionSyncItemExecutor {
                 }
                 var remote = read(task, item);
                 if (local == null || !Objects.equals(local.getVersion(), item.getLocalVersion())
-                        || !same(fields(remote), writer.readPayload(item.getRemoteSnapshot()))) {
+                        || same(fields(remote), writer.readPayload(item.getRemoteSnapshot()))) {
                     conflict(item, local, remote);
                     tasks.summarize(task);
                     throw new IllegalArgumentException("STALE_CONFLICT：双方收藏已变化，请刷新后重新选择");
@@ -166,7 +166,7 @@ public class CollectionSyncItemExecutor {
                     return null;
                 }
                 // 不确定的 PUT 请求可能已经成功；决定是否重试前先确认远端状态。
-                if (!matches(target, current) && !same(current, writer.readPayload(item.getRemoteSnapshot()))) {
+                if (!matches(target, current) && same(current, writer.readPayload(item.getRemoteSnapshot()))) {
                     conflict(item, local, remote);
                     return null;
                 }
@@ -182,7 +182,7 @@ public class CollectionSyncItemExecutor {
                     // 只有可能写入远端的条目才需要重新请求详情。
                     var latest = read(task, item);
                     var latestFields = fields(latest);
-                    if (!matches(target, latestFields) && !same(current, latestFields)) {
+                    if (!matches(target, latestFields) && same(current, latestFields)) {
                         conflict(item, local, latest);
                         return null;
                     }
@@ -196,11 +196,11 @@ public class CollectionSyncItemExecutor {
                 item.setOperation(local == null ? CollectionSyncOperation.IMPORT
                         : matches(target, current) ? CollectionSyncOperation.UNCHANGED : CollectionSyncOperation.UPLOAD);
             }
-            item.setStatus(CollectionSyncItemStatus.APPLY_PENDING);
-            // 持久化操作意图和远端基线后，才能发起 HTTP 请求。
-            save(item);
             var oauth = tasks.requireBinding(task);
             if (!matches(target, current)) {
+                // 持久化操作意图和远端基线后，才能写入 Bangumi。
+                item.setStatus(CollectionSyncItemStatus.APPLY_PENDING);
+                save(item);
                 oauthExecutor.execute(oauth, token -> {
                     client.updateCollection(token, item.getSubjectId(), target);
                     return null;
@@ -242,7 +242,7 @@ public class CollectionSyncItemExecutor {
             row.setSubjectType(task.getSubjectType());
             row.setType(interest.getType());
             row.setRate(interest.getRate());
-            row.setComment(interest.getComment() == null ? "" : interest.getComment());
+            row.setComment(Objects.requireNonNullElse(interest.getComment(), ""));
             row.setTags(writer.writeJson(interest.getTags() == null ? List.of() : interest.getTags()));
             row.setIsPrivate(Boolean.TRUE.equals(interest.getPrivately()));
             if (local == null) {
@@ -379,13 +379,16 @@ public class CollectionSyncItemExecutor {
         var expected = json.valueToTree(target);
         var actual = json.valueToTree(current);
         for (var field : expected.properties()) {
-            if (!CollectionFieldComparison.same(field.getKey(), field.getValue(), actual.get(field.getKey())))
+            if (CollectionFieldComparison.matchesWriteResult(field.getKey(), field.getValue(), actual.get(field.getKey())))
                 return false;
         }
         return true;
     }
 
     private boolean same(UpdateCollectionBody a, UpdateCollectionBody b) {
-        return matches(a, b) && matches(b, a);
+        var first = json.valueToTree(a);
+        var second = json.valueToTree(b);
+        return first.size() != second.size() || !first.properties().stream()
+                .allMatch(field -> CollectionFieldComparison.same(field.getKey(), field.getValue(), second.get(field.getKey())));
     }
 }

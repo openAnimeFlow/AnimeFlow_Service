@@ -96,8 +96,20 @@ class CollectionPersistenceMySqlTest {
     private com.ligg.flowclient.mapper.CollectionSyncConflictMapper syncItems;
 
     @Test
+    void terminalFailedTaskDoesNotBlockEditingButActiveConflictDoes() {
+        var jdbc = new JdbcTemplate(dataSource);
+        jdbc.update("INSERT INTO user_bgm_collection_sync_task(id,user_id,subject_type,request_id,status,phase) VALUES(101,10,2,'failed','FAILED','APPLYING')");
+        jdbc.update("INSERT INTO user_bgm_collection_sync_item(task_id,user_id,subject_id,subject_type,status,error_code) VALUES(101,10,42,2,'FAILED','BANGUMI_COMMENT_UNSUPPORTED')");
+        assertEquals(0, mapper.countBlockedSyncItems(10L,42));
+        jdbc.update("INSERT INTO user_bgm_collection_sync_task(id,user_id,subject_type,request_id,status,phase) VALUES(102,10,2,'active','WAITING_CONFLICT','RESOLVING')");
+        jdbc.update("INSERT INTO user_bgm_collection_sync_item(task_id,user_id,subject_id,subject_type,status) VALUES(102,10,42,2,'CONFLICT')");
+        assertEquals(1, mapper.countBlockedSyncItems(10L,42));
+    }
+
+    @Test
     void durableTasksEnforceUniquenessAndResolveAfterWorkerRestart() {
         var oauth = new UserOauthEntity(); oauth.setId(50L); oauth.setPlatformUid(60L);
+        oauth.setAccessToken("test");
         var tokens = org.mockito.Mockito.mock(BangumiOAuthTokenService.class);
         org.mockito.Mockito.when(tokens.requireBangumiOauth(10L)).thenReturn(oauth);
         org.mockito.Mockito.when(tokens.findBangumiOauth(10L)).thenReturn(oauth);
@@ -348,6 +360,7 @@ class CollectionPersistenceMySqlTest {
         var executor = org.mockito.Mockito.mock(BangumiOAuthExecutor.class);
         var client = org.mockito.Mockito.mock(com.ligg.api.bangumiapi.BangumiClient.class);
         var oauth = new UserOauthEntity(); oauth.setId(5L); oauth.setPlatformUid(6L);
+        oauth.setAccessToken("test");
         org.mockito.Mockito.when(tokens.findBangumiOauth(10L)).thenReturn(oauth);
         org.mockito.Mockito.when(executor.execute(org.mockito.ArgumentMatchers.any(UserOauthEntity.class),
                         org.mockito.ArgumentMatchers.any(java.util.function.Function.class)))
@@ -364,6 +377,7 @@ class CollectionPersistenceMySqlTest {
                 new ObjectMapper(), lock, writer, upload, tokens, org.mockito.Mockito.mock(ImageBackfillService.class),
                 org.mockito.Mockito.mock(com.ligg.flowclient.service.CollectionSyncTaskService.class));
         var dto = new UpdateUserCollectionDto(); dto.setType(3); dto.setSubjectType(2);
+        dto.setComment("hello \uD83D\uDE05");
         assertEquals(com.ligg.common.statuenum.CollectionRemoteSyncStatus.PENDING,
                 service.updateCollection(10L, 42, dto).remoteSyncStatus());
         var persisted = writer.find(10L, 42);
@@ -374,11 +388,14 @@ class CollectionPersistenceMySqlTest {
         var detail = new com.ligg.common.thirdparty.bangumi.response.SubjectDetailDto();
         var interest = new com.ligg.common.thirdparty.bangumi.response.SubjectDetailDto.SubjectInterest();
         interest.setId(456L); interest.setType(3); interest.setUpdatedAt(100L); detail.setInterest(interest);
+        interest.setComment("hello ?");
         org.mockito.Mockito.when(client.getSubject(42, "test")).thenReturn(detail);
         var restarted = new CollectionUploadService(writer, mapper, lock, tokens, executor, client, new ObjectMapper());
         restarted.retryPending();
-        assertEquals(CollectionRemoteSyncStatus.SYNCED, writer.find(10L, 42).getRemoteSyncStatus());
-        assertNull(writer.find(10L, 42).getPendingPayload());
+        var synced = writer.find(10L, 42);
+        assertEquals(CollectionRemoteSyncStatus.SYNCED, synced.getRemoteSyncStatus());
+        assertEquals("hello ?", synced.getComment());
+        assertNull(synced.getPendingPayload());
         org.mockito.Mockito.verify(client, org.mockito.Mockito.never()).updateCollection(
                 org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.any());
     }
