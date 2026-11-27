@@ -153,6 +153,7 @@ CREATE TABLE `bangumi_person`  (
   `cover` json NULL COMMENT 'Bangumi 原始封面地址',
   `locked` tinyint(1) NULL,
   `nsfw` tinyint(1) NULL,
+  `staff_backfill_at` timestamp NULL DEFAULT NULL,
   PRIMARY KEY (`id`) USING BTREE
 ) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = 'Bangumi 人物' ROW_FORMAT = Dynamic;
 
@@ -251,6 +252,8 @@ CREATE TABLE `bangumi_subject_person`  (
   `subject_id` int UNSIGNED NOT NULL COMMENT '作品 ID',
   `position` smallint UNSIGNED NOT NULL COMMENT '担任职位',
   `appear_eps` varchar(2048) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT '' COMMENT '参与章节',
+  `position_details` json NULL,
+  `staff_backfill_at` timestamp NULL DEFAULT NULL,
   PRIMARY KEY (`person_id`, `subject_id`, `position`) USING BTREE,
   INDEX `idx_subject_id`(`subject_id` ASC) USING BTREE
 ) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = 'Bangumi 条目-人物关联' ROW_FORMAT = Dynamic;

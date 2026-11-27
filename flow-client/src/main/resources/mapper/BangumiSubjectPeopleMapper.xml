@@ -1,0 +1,128 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ligg.flowclient.mapper.BangumiSubjectPeopleMapper">
+    <select id="countCharacters" resultType="java.lang.Integer">
+        SELECT COUNT(CASE WHEN #{type,jdbcType=INTEGER} IS NULL OR sc.type = #{type,jdbcType=INTEGER} THEN 1 END)
+        FROM bangumi_subject_character sc
+        JOIN bangumi_subject s ON s.id = sc.subject_id AND s.nsfw = 0
+        WHERE sc.subject_id = #{subjectId}
+        HAVING COUNT(*) > 0
+    </select>
+
+    <select id="selectCharacters" resultType="com.ligg.flowclient.mapper.BangumiSubjectPeopleMapper$CharacterRow">
+        SELECT sc.character_id, sc.type, sc.`order` AS sort_order, c.name, c.role, c.infobox, c.comments, c.cover, c.summary, c.locked, c.nsfw
+        FROM bangumi_subject_character sc
+        LEFT JOIN bangumi_character c ON c.id = sc.character_id
+        WHERE sc.subject_id = #{subjectId}
+        <if test="type != null">
+            AND sc.type = #{type}
+        </if>
+        ORDER BY sc.type, sc.`order`, sc.character_id
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="selectCasts" resultType="com.ligg.flowclient.mapper.BangumiSubjectPeopleMapper$CastRow">
+        SELECT pc.character_id, pc.person_id, pc.type AS relation, pc.summary AS relation_summary,
+               p.name, p.type, p.infobox, p.career, p.comments, p.cover, p.summary, p.locked, p.nsfw
+        FROM bangumi_person_character pc
+        LEFT JOIN bangumi_person p ON p.id = pc.person_id
+        WHERE pc.subject_id = #{subjectId} AND pc.character_id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+        ORDER BY pc.character_id, pc.type, pc.person_id
+    </select>
+
+    <update id="fillCharacterCover">
+        UPDATE bangumi_character SET cover = #{cover} WHERE id = #{id} AND cover IS NULL
+    </update>
+
+    <update id="fillPersonCover">
+        UPDATE bangumi_person SET cover = #{cover} WHERE id = #{id} AND cover IS NULL
+    </update>
+    <sql id="fillMissingFlags">
+        SET locked = COALESCE(locked, #{locked,jdbcType=BOOLEAN}),
+            nsfw = COALESCE(nsfw, #{nsfw,jdbcType=BOOLEAN})
+        WHERE id = #{id}
+          AND ((locked IS NULL AND #{locked,jdbcType=BOOLEAN} IS NOT NULL)
+            OR (nsfw IS NULL AND #{nsfw,jdbcType=BOOLEAN} IS NOT NULL))
+    </sql>
+
+    <update id="fillCharacterFlags">
+        UPDATE bangumi_character
+        <include refid="fillMissingFlags"/>
+    </update>
+
+    <update id="fillPersonFlags">
+        UPDATE bangumi_person
+        <include refid="fillMissingFlags"/>
+    </update>
+
+    <select id="countPeople" resultType="java.lang.Integer">
+        SELECT COUNT(DISTINCT sp.person_id)
+        FROM bangumi_subject s
+        LEFT JOIN bangumi_subject_person sp ON sp.subject_id = s.id
+        LEFT JOIN bangumi_person p ON p.id = sp.person_id
+        WHERE s.id = #{subjectId} AND s.nsfw = 0
+          AND (sp.person_id IS NULL OR p.id IS NOT NULL)
+        GROUP BY s.id
+    </select>
+
+    <sql id="staffBackfillDue">
+        AND (staff_backfill_at IS NULL OR staff_backfill_at &lt; CURRENT_TIMESTAMP - INTERVAL 1 WEEK)
+    </sql>
+
+    <update id="claimStaffPersonBackfill">
+        UPDATE bangumi_person
+        SET staff_backfill_at = CURRENT_TIMESTAMP
+        WHERE id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+        AND (cover IS NULL OR locked IS NULL OR nsfw IS NULL)
+        <include refid="staffBackfillDue"/>
+    </update>
+
+    <update id="claimStaffPositionBackfill">
+        UPDATE bangumi_subject_person
+        SET staff_backfill_at = CURRENT_TIMESTAMP
+        WHERE subject_id = #{subjectId} AND person_id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+        AND position_details IS NULL
+        <include refid="staffBackfillDue"/>
+    </update>
+
+    <select id="selectPeople" resultType="com.ligg.flowclient.mapper.BangumiSubjectPeopleMapper$StaffRow">
+        SELECT p.id, p.name, p.type, p.infobox, p.career, p.comments, p.cover, p.locked, p.nsfw
+        FROM (
+            SELECT sp.person_id, MIN(sp.position) AS first_position
+            FROM bangumi_subject_person sp
+            JOIN bangumi_person p ON p.id = sp.person_id
+            WHERE sp.subject_id = #{subjectId}
+            GROUP BY sp.person_id
+            ORDER BY first_position, sp.person_id
+            LIMIT #{limit} OFFSET #{offset}
+        ) page
+        JOIN bangumi_person p ON p.id = page.person_id
+        ORDER BY page.first_position, page.person_id
+    </select>
+
+    <select id="selectPositions" resultType="com.ligg.flowclient.mapper.BangumiSubjectPeopleMapper$PositionRow">
+        SELECT person_id, position, appear_eps, position_details
+        FROM bangumi_subject_person
+        WHERE subject_id = #{subjectId} AND person_id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+        ORDER BY person_id, position
+    </select>
+
+    <update id="fillPositionDetails">
+        UPDATE bangumi_subject_person
+        SET position_details = #{details}
+        WHERE subject_id = #{subjectId} AND person_id = #{personId}
+          AND position = #{position} AND position_details IS NULL
+    </update>
+</mapper>

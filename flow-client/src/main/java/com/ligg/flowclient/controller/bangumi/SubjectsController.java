@@ -39,7 +39,7 @@ import java.util.function.Supplier;
 public class SubjectsController {
 
     private final BangumiClient bangumiClient;
-    private final SubjectCharacterService subjectCharacterService;
+    private final BangumiSubjectPeopleService subjectPeopleService;
     private final CacheService cacheService;
     private final BangumiService bangumiService;
     private final JwtTokenService jwtTokenService;
@@ -113,12 +113,11 @@ public class SubjectsController {
                             token -> bangumiClient.getSubjectCharacters(token, subjectId, limit, offset, type));
         };
         return Result.success(ResponseCode.SUCCESS,
-                subjectCharacterService.get(subjectId, limit, offset, type, remote));
+                subjectPeopleService.getCharacters(subjectId, limit, offset, type, remote));
     }
 
     /**
      * 条目制作人员列表。
-     * 对应 Bangumi {@code GET /p1/subjects/{id}/staffs/persons}；前 10 页走缓存。
      *
      * @param subjectId 条目 ID
      * @param limit     每页条数，默认 10
@@ -130,41 +129,14 @@ public class SubjectsController {
             @RequestAttribute(name = AuthorizationInterceptor.ACCESS_TOKEN_REQUEST_ATTRIBUTE, required = false) String flowAccessToken,
             @RequestParam(defaultValue = "10") int limit,
             @RequestParam(defaultValue = "0") int offset) {
-        final UserOauthEntity oauth = resolveBangumiOauth(flowAccessToken);
-        Supplier<SubjectStaffPersonsVo> loader = () -> {
-            SubjectStaffPersonsDto dto;
-            if (oauth != null) {
-                dto = bangumiOAuthExecutor.execute(oauth,
-                        token -> bangumiClient.getSubjectStaffPersons(token, subjectId, limit, offset));
-            } else {
-                dto = bangumiClient.getSubjectStaffPersons(null, subjectId, limit, offset);
-            }
-            if (dto.getData() != null) {
-                for (SubjectStaffPersonsDto.Item item : dto.getData()) {
-                    if (item != null && item.getStaff() != null) {
-                        Utils.applyWsrvCdnInPlace(item.getStaff().getImages());
-                    }
-                }
-            }
-            SubjectStaffPersonsVo vo = new SubjectStaffPersonsVo();
-            BeanUtils.copyProperties(dto, vo);
-            return vo;
+        Supplier<SubjectStaffPersonsDto> remote = () -> {
+            UserOauthEntity oauth = resolveBangumiOauth(flowAccessToken);
+            return oauth == null
+                    ? bangumiClient.getSubjectStaffPersons(null, subjectId, limit, offset)
+                    : bangumiOAuthExecutor.execute(oauth,
+                            token -> bangumiClient.getSubjectStaffPersons(token, subjectId, limit, offset));
         };
-        if (limit > 0 && offset / limit + 1 <= BangumiConstants.BANGUMI_SUBJECT_STAFF_PERSONS_MAX_CACHE_PAGE) {
-            String cacheKey = BangumiConstants.BANGUMI_SUBJECT_STAFF_PERSONS_CACHE_KEY_PREFIX + ':' + subjectId
-                    + ':' + limit + ':' + offset;
-            SubjectStaffPersonsVo vo = cacheService.getOrLoad(
-                    cacheKey,
-                    SubjectStaffPersonsVo.class,
-                    BangumiConstants.BANGUMI_SUBJECT_STAFF_PERSONS_CACHE_TTL_SECONDS,
-                    "获取条目制作人员超时，请稍后重试",
-                    "获取条目制作人员被中断",
-                    loader,
-                    () -> log.info("条目制作人员(命中缓存), subjectId={}, limit={}, offset={}",
-                            subjectId, limit, offset));
-            return Result.success(ResponseCode.SUCCESS, vo);
-        }
-        return Result.success(ResponseCode.SUCCESS, loader.get());
+        return Result.success(ResponseCode.SUCCESS, subjectPeopleService.getStaffPersons(subjectId, limit, offset, remote));
     }
 
     /**
