@@ -33,6 +33,7 @@ public class SubjectCharactersDto {
         private String nameCN;
         private Integer role;
         private String info;
+        private String summary;
         private Integer comment;
         private Boolean lock;
         private Boolean nsfw;
@@ -55,6 +56,7 @@ public class SubjectCharactersDto {
         private String nameCN;
         private Integer type;
         private String info;
+        private String summary;
         private List<String> career;
         private Integer comment;
         private Boolean lock;

@@ -71,6 +71,9 @@ CREATE TABLE `bangumi_character`  (
   `summary` mediumtext CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL COMMENT '角色简介',
   `comments` int UNSIGNED NOT NULL DEFAULT 0 COMMENT '评论/吐槽数',
   `collects` int UNSIGNED NOT NULL DEFAULT 0 COMMENT '收藏数',
+  `cover` json NULL COMMENT 'Bangumi 原始封面地址',
+  `locked` tinyint(1) NULL,
+  `nsfw` tinyint(1) NULL,
   PRIMARY KEY (`id`) USING BTREE
 ) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = 'Bangumi 角色' ROW_FORMAT = Dynamic;
 
@@ -147,6 +150,9 @@ CREATE TABLE `bangumi_person`  (
   `summary` mediumtext CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL COMMENT '人物简介',
   `comments` int UNSIGNED NOT NULL DEFAULT 0 COMMENT '评论/吐槽数',
   `collects` int UNSIGNED NOT NULL DEFAULT 0 COMMENT '收藏数',
+  `cover` json NULL COMMENT 'Bangumi 原始封面地址',
+  `locked` tinyint(1) NULL,
+  `nsfw` tinyint(1) NULL,
   PRIMARY KEY (`id`) USING BTREE
 ) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = 'Bangumi 人物' ROW_FORMAT = Dynamic;
 

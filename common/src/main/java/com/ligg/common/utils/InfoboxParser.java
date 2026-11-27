@@ -7,6 +7,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BiFunction;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -57,21 +58,22 @@ public final class InfoboxParser {
      * 按顺序拼接 话数 / 放送开始 / 导演 / 原作 / 人物设定，缺失的键自动跳过。
      */
     public static String toInfo(String infobox) {
-        if (!StringUtils.hasText(infobox)) {
-            return "";
-        }
-        Map<String, String> fields = toMap(infobox);
-        return INFO_KEY_ORDER.stream()
-                .map(key -> {
-                    String value = fields.get(key);
-                    if (!StringUtils.hasText(value)) {
-                        return null;
-                    }
-                    if ("话数".equals(key) && !value.endsWith(EPISODE_COUNT_SUFFIX)) {
-                        return value + EPISODE_COUNT_SUFFIX;
-                    }
-                    return value;
-                })
+        return toInfo(toMap(infobox), INFO_KEY_ORDER, (key, value) -> {
+            if ("话数".equals(key) && !value.endsWith(EPISODE_COUNT_SUFFIX)) {
+                return value + EPISODE_COUNT_SUFFIX;
+            }
+            return value;
+        });
+    }
+
+    /**
+     * 按指定顺序格式化摘要字段
+     */
+    public static String toInfo(Map<String, String> fields, List<String> keys,
+                                BiFunction<String, String, String> formatter) {
+        return keys.stream()
+                .filter(key -> StringUtils.hasText(fields.get(key)))
+                .map(key -> formatter.apply(key, fields.get(key)))
                 .filter(StringUtils::hasText)
                 .collect(Collectors.joining(" / "));
     }

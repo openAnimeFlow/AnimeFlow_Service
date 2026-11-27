@@ -39,6 +39,7 @@ import java.util.function.Supplier;
 public class SubjectsController {
 
     private final BangumiClient bangumiClient;
+    private final SubjectCharacterService subjectCharacterService;
     private final CacheService cacheService;
     private final BangumiService bangumiService;
     private final JwtTokenService jwtTokenService;
@@ -91,7 +92,6 @@ public class SubjectsController {
 
     /**
      * 条目角色与声优列表。
-     * 对应 Bangumi {@code GET /p1/subjects/{id}/characters}；前 10 页走缓存。
      *
      * @param subjectId 条目 ID
      * @param limit     每页条数，默认 10
@@ -105,52 +105,15 @@ public class SubjectsController {
             @RequestParam(defaultValue = "0") int offset,
             @RequestAttribute(name = AuthorizationInterceptor.ACCESS_TOKEN_REQUEST_ATTRIBUTE, required = false) String flowAccessToken,
             @RequestParam(required = false) Integer type) {
-        final UserOauthEntity oauth = resolveBangumiOauth(flowAccessToken);
-        Supplier<SubjectCharactersVo> loader = () -> {
-            SubjectCharactersDto dto;
-            if (oauth != null) {
-                dto = bangumiOAuthExecutor.execute(oauth,
-                        token -> bangumiClient.getSubjectCharacters(token, subjectId, limit, offset, type));
-            } else {
-                dto = bangumiClient.getSubjectCharacters(null, subjectId, limit, offset, type);
-            }
-            if (dto.getData() != null) {
-                for (SubjectCharactersDto.Item item : dto.getData()) {
-                    if (item == null) {
-                        continue;
-                    }
-                    if (item.getCharacter() != null) {
-                        Utils.applyWsrvCdnInPlace(item.getCharacter().getImages());
-                    }
-                    if (item.getCasts() != null) {
-                        for (SubjectCharactersDto.Cast cast : item.getCasts()) {
-                            if (cast != null && cast.getPerson() != null) {
-                                Utils.applyWsrvCdnInPlace(cast.getPerson().getImages());
-                            }
-                        }
-                    }
-                }
-            }
-            SubjectCharactersVo vo = new SubjectCharactersVo();
-            BeanUtils.copyProperties(dto, vo);
-            return vo;
+        Supplier<SubjectCharactersDto> remote = () -> {
+            UserOauthEntity oauth = resolveBangumiOauth(flowAccessToken);
+            return oauth == null
+                    ? bangumiClient.getSubjectCharacters(null, subjectId, limit, offset, type)
+                    : bangumiOAuthExecutor.execute(oauth,
+                            token -> bangumiClient.getSubjectCharacters(token, subjectId, limit, offset, type));
         };
-        if (limit > 0 && offset / limit + 1 <= BangumiConstants.BANGUMI_SUBJECT_CHARACTERS_MAX_CACHE_PAGE) {
-            String typeKey = type != null ? type.toString() : "none";
-            String cacheKey = BangumiConstants.BANGUMI_SUBJECT_CHARACTERS_CACHE_KEY_PREFIX + ':' + subjectId
-                    + ':' + typeKey + ':' + limit + ':' + offset;
-            SubjectCharactersVo vo = cacheService.getOrLoad(
-                    cacheKey,
-                    SubjectCharactersVo.class,
-                    BangumiConstants.BANGUMI_SUBJECT_CHARACTERS_CACHE_TTL_SECONDS,
-                    "获取条目角色超时，请稍后重试",
-                    "获取条目角色被中断",
-                    loader,
-                    () -> log.info("条目角色(命中缓存), subjectId={}, type={}, limit={}, offset={}",
-                            subjectId, type, limit, offset));
-            return Result.success(ResponseCode.SUCCESS, vo);
-        }
-        return Result.success(ResponseCode.SUCCESS, loader.get());
+        return Result.success(ResponseCode.SUCCESS,
+                subjectCharacterService.get(subjectId, limit, offset, type, remote));
     }
 
     /**
