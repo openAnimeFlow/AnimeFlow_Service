@@ -1,14 +1,22 @@
 package com.ligg.flowclient.service;
 
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.ligg.api.bangumiapi.BangumiClient;
 import com.ligg.common.entity.*;
 import com.ligg.common.statuenum.BgmCollectionSyncStatus;
 import com.ligg.common.statuenum.CollectionSyncItemStatus;
+import com.ligg.common.statuenum.CollectionSyncTaskErrorCode;
 import com.ligg.common.thirdparty.bangumi.response.UserCollectionsDto;
 import com.ligg.flowclient.mapper.*;
 import com.ligg.common.statuenum.CollectionSyncPhase;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import java.time.LocalDateTime;
 import java.util.*;
 import java.util.function.*;
 import static org.mockito.Mockito.*;
@@ -26,6 +34,15 @@ class UserBgmCollectionSyncRunnerTest {
     final UserBgmCollectionSyncRunner runner=new UserBgmCollectionSyncRunner(taskMapper,items,collections,tasks,executor,locks,oauth,client);
     final CollectionSyncTaskEntity task=new CollectionSyncTaskEntity();
     final List<CollectionSyncConflictEntity> staged=new ArrayList<>();
+
+    @BeforeAll
+    static void initTableInfo() {
+        var assistant = new MapperBuilderAssistant(new MybatisConfiguration(), "");
+        TableInfoHelper.initTableInfo(assistant, CollectionSyncTaskEntity.class);
+        TableInfoHelper.initTableInfo(assistant, CollectionSyncConflictEntity.class);
+        TableInfoHelper.initTableInfo(assistant, UserBgmCollectionEntity.class);
+    }
+
     @SuppressWarnings("unchecked")
     UserBgmCollectionSyncRunnerTest() {
         task.setId(1L); task.setUserId(10L); task.setSubjectType(2);
@@ -34,10 +51,22 @@ class UserBgmCollectionSyncRunnerTest {
         when(locks.execute(anyLong(),anyInt(),any())).thenAnswer(i -> ((Supplier<?>)i.getArgument(2)).get());
         when(tasks.requireBinding(task)).thenReturn(new UserOauthEntity());
         when(oauth.execute(any(UserOauthEntity.class),any())).thenAnswer(i -> ((Function<String,?>)i.getArgument(1)).apply("token"));
-        when(items.insert(any(CollectionSyncConflictEntity.class))).thenAnswer(i -> {
-            var item=(CollectionSyncConflictEntity)i.getArgument(0); item.setId((long)staged.size()+1); staged.add(item); return 1;
+        doAnswer(i -> {
+            List<CollectionSyncConflictEntity> batch = i.getArgument(1);
+            for (var item : batch) {
+                item.setId((long) staged.size() + 1);
+                item.setStatus(CollectionSyncItemStatus.PLANNED);
+                staged.add(item);
+            }
+            return null;
+        }).when(items).upsertPlan(eq(task), anyList());
+        when(items.selectRunnable(eq(1L), any())).thenAnswer(i -> {
+            LocalDateTime now = i.getArgument(1);
+            return staged.stream()
+                    .filter(item -> !CollectionSyncFailurePolicy.isTerminal(item))
+                    .filter(item -> item.getNextRetryAt() == null || !item.getNextRetryAt().isAfter(now))
+                    .toList();
         });
-        when(tasks.allItems(1L)).thenReturn(staged);
         var empty=new UserCollectionsDto(); empty.setData(List.of()); empty.setTotal(0);
         when(client.getMeCollections(anyString(),eq(2),anyInt(),eq(50),anyInt())).thenReturn(empty);
     }
@@ -49,7 +78,7 @@ class UserBgmCollectionSyncRunnerTest {
         assertEquals(42,staged.get(0).getSubjectId());
         verify(executor).execute(task,staged.get(0));
         verify(collections,never()).delete(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class));
-        verify(tasks).summarize(task);
+        verify(tasks).finishPass(task);
     }
     @Test void scanPersistsListSnapshotAndAcceptsMissingInterest() {
         var remote=new UserCollectionsDto.Item(); remote.setId(42); remote.setType(2);
@@ -83,16 +112,44 @@ class UserBgmCollectionSyncRunnerTest {
                 "未取消的本地收藏仍应进入同步明细");
     }
 
-    @Test void failedScanNeverAppliesPartialData() {
-        when(client.getMeCollections("token",2,2,50,0)).thenThrow(new IllegalStateException());
+    @Test void recoveringScanSkipsOtherSubjectTypesAndAdvancesUsingRawPageSize() {
+        task.setStatus(BgmCollectionSyncStatus.PARTIAL_FAILED);
+        task.setErrorCode(CollectionSyncTaskErrorCode.SYNC_RETRY_REQUIRED);
+        task.setHeartbeatAt(LocalDateTime.now().minusMinutes(2));
+
+        var local = new UserBgmCollectionEntity();
+        local.setSubjectId(550295);
+        local.setSubjectType(2);
+        when(collections.selectList(any())).thenReturn(List.of(local));
+
+        var otherType = new UserCollectionsDto.Item();
+        otherType.setId(550295);
+        otherType.setType(6);
+        var firstPage = new UserCollectionsDto();
+        firstPage.setTotal(2);
+        firstPage.setData(List.of(otherType));
+        when(client.getMeCollections("token", 2, 2, 50, 0)).thenReturn(firstPage);
+
+        var anime = new UserCollectionsDto.Item();
+        anime.setId(42);
+        anime.setType(2);
+        var secondPage = new UserCollectionsDto();
+        secondPage.setTotal(2);
+        secondPage.setData(List.of(anime));
+        when(client.getMeCollections("token", 2, 2, 50, 1)).thenReturn(secondPage);
+
         runner.runTask(1L);
-        verifyNoInteractions(executor);
-        verify(tasks,never()).summarize(any());
+
+        assertEquals(List.of(42), staged.stream().map(CollectionSyncConflictEntity::getSubjectId).toList());
+        verify(executor, never()).scanSnapshot(otherType);
+        verify(executor).execute(task, staged.getFirst());
+        verify(tasks).finishPass(task);
     }
+
     @Test void schedulerRecoversTaskWithoutClientOrAsyncDispatch() {
         task.setPhase(CollectionSyncPhase.APPLYING); task.setStatus(BgmCollectionSyncStatus.RUNNING);
         var pending=new CollectionSyncConflictEntity(); pending.setStatus(CollectionSyncItemStatus.APPLY_PENDING); staged.add(pending);
-        when(taskMapper.selectRecoverable()).thenReturn(List.of(task));
+        when(taskMapper.selectRecoverable(any(), any())).thenReturn(List.of(task));
         runner.recover();
         verify(executor).execute(task,pending);
         verify(client,never()).getMeCollections(anyString(),anyInt(),anyInt(),anyInt(),anyInt());
@@ -104,12 +161,12 @@ class UserBgmCollectionSyncRunnerTest {
         }
         var pending=new CollectionSyncConflictEntity(); pending.setStatus(CollectionSyncItemStatus.RESOLUTION_PENDING); staged.add(pending);
         runner.runTask(1L);
-        verify(tasks,times(2)).requireBinding(task); // Task entry and the one pending item.
+        verify(tasks).requireBinding(task); // The executor checks again under the subject lock.
         verify(executor).execute(task,pending);
         verifyNoMoreInteractions(executor);
     }
 
-    @Test void goneSubjectItemBecomesTerminalAndStopsLooping() {
+    @Test void goneSubjectPersistsTerminalFailure() {
         task.setPhase(CollectionSyncPhase.APPLYING); task.setStatus(BgmCollectionSyncStatus.RUNNING);
         var item=new CollectionSyncConflictEntity();
         item.setStatus(CollectionSyncItemStatus.APPLY_PENDING); item.setSubjectId(480427); item.setTaskId(1L);
@@ -119,18 +176,14 @@ class UserBgmCollectionSyncRunnerTest {
 
         runner.runTask(1L);
 
-        assertEquals(CollectionSyncItemStatus.FAILED,item.getStatus());
-        assertEquals(CollectionSyncFailurePolicy.SUBJECT_GONE,item.getErrorCode());
-        assertNull(item.getNextRetryAt(),"终态失败不应再有重试时间");
-        verify(tasks).summarize(task);
-
-        // 下一轮调度必须跳过终态明细，否则就是每 60s 无限重放。
-        reset(executor);
-        runner.runTask(1L);
-        verify(executor,never()).execute(any(),any());
+        var failure = persistedFailure();
+        assertTrue(failure.containsValue(CollectionSyncItemStatus.FAILED));
+        assertTrue(failure.containsValue(CollectionSyncFailurePolicy.SUBJECT_GONE));
+        assertTrue(failure.containsValue(null));
+        verify(tasks).finishPass(task);
     }
 
-    @Test void retryableFailureBacksOffBeforeNextAttempt() {
+    @Test void retryableFailurePersistsBackoff() {
         task.setPhase(CollectionSyncPhase.APPLYING); task.setStatus(BgmCollectionSyncStatus.RUNNING);
         var item=new CollectionSyncConflictEntity();
         item.setStatus(CollectionSyncItemStatus.APPLY_PENDING); item.setSubjectId(43); item.setTaskId(1L);
@@ -139,15 +192,18 @@ class UserBgmCollectionSyncRunnerTest {
 
         runner.runTask(1L);
 
-        assertEquals(CollectionSyncItemStatus.FAILED,item.getStatus());
-        assertEquals(CollectionSyncFailurePolicy.RETRY_REQUIRED,item.getErrorCode());
-        assertEquals(1,item.getRetryCount());
-        assertNotNull(item.getNextRetryAt());
-        assertTrue(item.getNextRetryAt().isAfter(java.time.LocalDateTime.now()));
+        var failure = persistedFailure();
+        assertTrue(failure.containsValue(CollectionSyncItemStatus.FAILED));
+        assertTrue(failure.containsValue(CollectionSyncFailurePolicy.RETRY_REQUIRED));
+        assertTrue(failure.containsValue(1));
+        assertTrue(failure.values().stream().anyMatch(value -> value instanceof LocalDateTime time
+                && time.isAfter(LocalDateTime.now())));
+    }
 
-        reset(executor);
-        runner.runTask(1L);
-        verify(executor,never()).execute(any(),any());
+    private Map<String, Object> persistedFailure() {
+        var update = ArgumentCaptor.<LambdaUpdateWrapper<CollectionSyncConflictEntity>>captor();
+        verify(items).update(isNull(), update.capture());
+        return update.getValue().getParamNameValuePairs();
     }
 
     @Test void terminalErrorCodesAreRecognisedAsPermanent() {

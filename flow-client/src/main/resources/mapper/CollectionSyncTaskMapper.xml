@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ligg.flowclient.mapper.CollectionSyncTaskMapper">
+    <!-- 执行或重试的任务可能在最后一条明细落库后、任务汇总前中断。 -->
+    <select id="selectRecoverable" resultType="com.ligg.common.entity.CollectionSyncTaskEntity">
+        SELECT t.id, t.user_id
+        FROM user_bgm_collection_sync_task t
+        WHERE t.status IN ('QUEUED', 'RUNNING', 'PARTIAL_FAILED', 'WAITING_CONFLICT')
+          AND (t.status &lt;&gt; 'PARTIAL_FAILED' OR t.error_code IS NULL OR t.error_code &lt;&gt; 'SYNC_RETRY_REQUIRED'
+               OR t.heartbeat_at IS NULL OR t.heartbeat_at &lt;= #{retryBefore})
+          AND (
+              t.phase = 'SCANNING'
+              OR t.status = 'RUNNING'
+              OR t.error_code = 'SYNC_RETRY_REQUIRED'
+              OR EXISTS (
+                  SELECT 1 FROM user_bgm_collection_sync_item i
+                  WHERE i.task_id = t.id
+                    AND <include refid="com.ligg.flowclient.mapper.CollectionSyncConflictMapper.runnableItem"/>
+              )
+              OR (t.status = 'PARTIAL_FAILED' AND NOT EXISTS (
+                  SELECT 1 FROM user_bgm_collection_sync_item i
+                  WHERE i.task_id = t.id
+                    AND <include refid="com.ligg.flowclient.mapper.CollectionSyncConflictMapper.pendingItem"/>
+              ))
+          )
+        ORDER BY COALESCE(t.heartbeat_at, t.created_at), t.id
+        LIMIT 20
+    </select>
+</mapper>

@@ -7,6 +7,9 @@ import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Param;
 
+import java.time.LocalDateTime;
+import java.util.List;
+
 @Mapper
 public interface CollectionSyncTaskMapper extends BaseMapper<CollectionSyncTaskEntity> {
     /**
@@ -24,6 +27,7 @@ public interface CollectionSyncTaskMapper extends BaseMapper<CollectionSyncTaskE
     CollectionSyncTaskEntity selectRequest(@Param("userId") Long userId, @Param("requestId") String requestId);
     @Select("SELECT * FROM user_bgm_collection_sync_task WHERE user_id=#{userId} ORDER BY id DESC LIMIT 1")
     CollectionSyncTaskEntity selectLatest(@Param("userId") Long userId);
-    @Select("SELECT * FROM user_bgm_collection_sync_task WHERE status IN ('QUEUED','RUNNING','PARTIAL_FAILED','WAITING_CONFLICT') ORDER BY COALESCE(heartbeat_at,created_at),id LIMIT 20")
-    java.util.List<CollectionSyncTaskEntity> selectRecoverable();
+
+    List<CollectionSyncTaskEntity> selectRecoverable(@Param("now") LocalDateTime now,
+                                                     @Param("retryBefore") LocalDateTime retryBefore);
 }

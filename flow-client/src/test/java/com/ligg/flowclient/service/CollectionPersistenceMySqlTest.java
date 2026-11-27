@@ -2,12 +2,16 @@ package com.ligg.flowclient.service;
 
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.spring.MybatisSqlSessionFactoryBean;
+import com.ligg.api.bangumiapi.BangumiClient;
 import tools.jackson.databind.ObjectMapper;
 import com.ligg.common.entity.CollectionSyncConflictEntity;
 import com.ligg.common.entity.UserOauthEntity;
 import com.ligg.common.statuenum.CollectionSyncItemStatus;
 import com.ligg.common.statuenum.CollectionRemoteSyncStatus;
 import com.ligg.common.statuenum.BgmCollectionSyncStatus;
+import com.ligg.common.statuenum.CollectionSyncPhase;
+import com.ligg.common.statuenum.CollectionSyncTaskErrorCode;
+import com.ligg.common.thirdparty.bangumi.response.UserCollectionsDto;
 import com.ligg.flowclient.mapper.BangumiSubjectMapper;
 import com.ligg.flowclient.mapper.UserBgmCollectionMapper;
 import com.ligg.flowclient.module.dto.UpdateUserCollectionDto;
@@ -26,10 +30,12 @@ import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
 
 import java.nio.file.Path;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
 
 /** Creates and drops an isolated database; never reads or changes application rows. */
 @EnabledIfEnvironmentVariable(named = "COLLECTION_TEST_MYSQL_URL", matches = ".+")
@@ -76,7 +82,10 @@ class CollectionPersistenceMySqlTest {
         var factory = new MybatisSqlSessionFactoryBean();
         factory.setDataSource(dataSource);
         factory.setConfiguration(config);
-        factory.setMapperLocations(new ClassPathResource("mapper/UserBgmCollectionMapper.xml"));
+        factory.setMapperLocations(
+                new ClassPathResource("mapper/UserBgmCollectionMapper.xml"),
+                new ClassPathResource("mapper/CollectionSyncTaskMapper.xml"),
+                new ClassPathResource("mapper/CollectionSyncConflictMapper.xml"));
         var template = new SqlSessionTemplate(factory.getObject());
         mapper = template.getMapper(UserBgmCollectionMapper.class);
         context = new AnnotationConfigApplicationContext();
@@ -99,11 +108,167 @@ class CollectionPersistenceMySqlTest {
     void terminalFailedTaskDoesNotBlockEditingButActiveConflictDoes() {
         var jdbc = new JdbcTemplate(dataSource);
         jdbc.update("INSERT INTO user_bgm_collection_sync_task(id,user_id,subject_type,request_id,status,phase) VALUES(101,10,2,'failed','FAILED','APPLYING')");
-        jdbc.update("INSERT INTO user_bgm_collection_sync_item(task_id,user_id,subject_id,subject_type,status,error_code) VALUES(101,10,42,2,'FAILED','BANGUMI_COMMENT_UNSUPPORTED')");
-        assertEquals(0, mapper.countBlockedSyncItems(10L,42));
+        jdbc.update("""
+                INSERT INTO user_bgm_collection_sync_item(task_id,user_id,subject_id,subject_type,status,error_code)
+                VALUES (101,10,42,2,'CONFLICT',NULL),
+                       (101,10,43,2,'RESOLUTION_PENDING',NULL),
+                       (101,10,44,2,'APPLY_PENDING',NULL),
+                       (101,10,45,2,'FAILED','ITEM_RETRY_REQUIRED'),
+                       (101,10,46,2,'FAILED','BANGUMI_COMMENT_UNSUPPORTED')
+                """);
+        for (int subjectId : List.of(42, 43, 44, 45, 46)) {
+            assertEquals(0, mapper.countBlockedSyncItems(10L, subjectId), "subjectId=" + subjectId);
+        }
         jdbc.update("INSERT INTO user_bgm_collection_sync_task(id,user_id,subject_type,request_id,status,phase) VALUES(102,10,2,'active','WAITING_CONFLICT','RESOLVING')");
         jdbc.update("INSERT INTO user_bgm_collection_sync_item(task_id,user_id,subject_id,subject_type,status) VALUES(102,10,42,2,'CONFLICT')");
-        assertEquals(1, mapper.countBlockedSyncItems(10L,42));
+        assertEquals(1, mapper.countBlockedSyncItems(10L, 42));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void scanRetriesOnceAcrossWorkerRestartThenAllowsANewTask() {
+        var binding = new UserOauthEntity();
+        binding.setId(50L);
+        binding.setPlatformUid(60L);
+        binding.setAccessToken("test");
+        var tokens = mock(BangumiOAuthTokenService.class);
+        when(tokens.requireBangumiOauth(10L)).thenReturn(binding);
+        when(tokens.findBangumiOauth(10L)).thenReturn(binding);
+        var oauth = mock(BangumiOAuthExecutor.class);
+        when(oauth.execute(eq(binding), any())).thenAnswer(invocation ->
+                ((java.util.function.Function<String, ?>) invocation.getArgument(1)).apply("test"));
+        var client = mock(BangumiClient.class);
+        var anime = new UserCollectionsDto.Item();
+        anime.setId(42);
+        anime.setType(2);
+        var firstPage = new UserCollectionsDto();
+        firstPage.setTotal(1);
+        firstPage.setData(List.of(anime));
+        var changed = new UserCollectionsDto.Item();
+        changed.setId(42);
+        changed.setType(2);
+        changed.setName("updated");
+        var changedPage = new UserCollectionsDto();
+        changedPage.setTotal(1);
+        changedPage.setData(List.of(changed));
+        var empty = new UserCollectionsDto();
+        empty.setTotal(0);
+        empty.setData(List.of());
+        when(client.getMeCollections("test", 2, 1, 50, 0)).thenReturn(firstPage, empty);
+        when(client.getMeCollections("test", 2, 2, 50, 0)).thenReturn(changedPage, empty);
+        when(client.getMeCollections("test", 2, 3, 50, 0)).thenThrow(new IllegalStateException("invalid page"));
+        var lock = new CollectionWriteLock(dataSource);
+        var tasks = new CollectionSyncTaskService(syncTasks, syncItems, lock, tokens, mock(CollectionSyncEvents.class));
+        var executor = mock(CollectionSyncItemExecutor.class);
+        when(executor.scanSnapshot(anime)).thenReturn("{\"id\":42,\"type\":2}");
+        when(executor.scanSnapshot(changed)).thenReturn("{\"id\":42,\"type\":2,\"name\":\"updated\"}");
+        var task = tasks.createOrGet(10L, 2, "first-scan");
+        var runner = new UserBgmCollectionSyncRunner(syncTasks, syncItems, mapper, tasks, executor, lock, oauth, client);
+
+        runner.runTask(task.getId());
+        var waiting = syncTasks.selectById(task.getId());
+        assertEquals(BgmCollectionSyncStatus.PARTIAL_FAILED, waiting.getStatus());
+        assertEquals(CollectionSyncTaskErrorCode.SYNC_RETRY_REQUIRED, waiting.getErrorCode());
+        assertEquals(1, tasks.toStatus(waiting).getScannedCount());
+        assertTrue(syncItems.selectRunnable(task.getId(), LocalDateTime.now()).getFirst().getScanSnapshot().contains("updated"));
+        verify(executor, never()).execute(any(), any());
+        var jdbc = new JdbcTemplate(dataSource);
+
+        var restarted = new UserBgmCollectionSyncRunner(syncTasks, syncItems, mapper, tasks, executor, lock, oauth, client);
+        restarted.recover();
+        verify(client, times(1)).getMeCollections("test", 2, 1, 50, 0);
+        assertEquals(1, tasks.toStatus(waiting).getScannedCount());
+        jdbc.update("UPDATE user_bgm_collection_sync_task SET heartbeat_at = NOW() - INTERVAL 2 MINUTE WHERE id=?", task.getId());
+        restarted.recover();
+
+        var failed = syncTasks.selectById(task.getId());
+        assertEquals(BgmCollectionSyncStatus.FAILED, failed.getStatus());
+        assertNotNull(failed.getFinishedAt());
+        assertNull(failed.getErrorCode());
+        assertEquals(0, tasks.toStatus(failed).getScannedCount());
+        var now = LocalDateTime.now();
+        assertTrue(syncTasks.selectRecoverable(now, now.minusMinutes(1)).isEmpty());
+        restarted.runTask(task.getId());
+        verify(client, times(2)).getMeCollections("test", 2, 1, 50, 0);
+        verify(executor, never()).execute(any(), any());
+        assertNotEquals(task.getId(), tasks.createOrGet(10L, 2, "next-scan").getId());
+    }
+
+    @Test
+    void recoveryPicksDueWorkAndTasksThatNeedFinalization() {
+        var jdbc = new JdbcTemplate(dataSource);
+        jdbc.update("""
+                INSERT INTO user_bgm_collection_sync_task (id,user_id,subject_type,request_id,status,phase)
+                VALUES (101,101,2,'conflict-only','WAITING_CONFLICT','RESOLVING'),
+                       (102,102,2,'backoff','PARTIAL_FAILED','APPLYING'),
+                       (103,103,2,'conflict-and-retry','WAITING_CONFLICT','RESOLVING'),
+                       (104,104,2,'finalize','RUNNING','APPLYING'),
+                       (105,105,2,'new-scan','QUEUED','SCANNING'),
+                       (106,106,2,'retry-finalize','PARTIAL_FAILED','APPLYING')
+                """);
+        var now = LocalDateTime.now();
+        jdbc.update("""
+                INSERT INTO user_bgm_collection_sync_item
+                    (task_id,user_id,subject_id,subject_type,status,error_code,next_retry_at)
+                VALUES (101,101,41,2,'CONFLICT',NULL,NULL),
+                       (102,102,41,2,'FAILED','ITEM_RETRY_REQUIRED',?),
+                       (103,103,41,2,'CONFLICT',NULL,NULL),
+                       (103,103,42,2,'FAILED','ITEM_RETRY_EXHAUSTED',NULL),
+                       (103,103,43,2,'FAILED','ITEM_RETRY_REQUIRED',?),
+                       (103,103,44,2,'FAILED',NULL,NULL),
+                       (106,106,41,2,'FAILED','ITEM_RETRY_EXHAUSTED',NULL)
+                """, now.plusMinutes(2), now.minusMinutes(1));
+
+        assertEquals(List.of(103L, 104L, 105L, 106L), syncTasks.selectRecoverable(now, now.minusMinutes(1))
+                .stream().map(task -> task.getId()).toList());
+        assertEquals(List.of(43, 44), syncItems.selectRunnable(103L, now)
+                .stream().map(CollectionSyncConflictEntity::getSubjectId).toList());
+
+        var binding = new UserOauthEntity();
+        binding.setId(50L);
+        binding.setPlatformUid(60L);
+        binding.setAccessToken("test");
+        jdbc.update("UPDATE user_bgm_collection_sync_task SET oauth_id=50,bgm_account_uid=60 WHERE id=106");
+        var tokens = mock(BangumiOAuthTokenService.class);
+        when(tokens.findBangumiOauth(106L)).thenReturn(binding);
+        var lock = new CollectionWriteLock(dataSource);
+        var tasks = new CollectionSyncTaskService(syncTasks, syncItems, lock, tokens, mock(CollectionSyncEvents.class));
+        tasks.finishPass(syncTasks.selectById(106L));
+        var failed = syncTasks.selectById(106L);
+        assertEquals(BgmCollectionSyncStatus.FAILED, failed.getStatus());
+        assertEquals(1, failed.getFailedCount());
+    }
+
+    @Test
+    void taskLevelErrorsStopRetryingInApplyingAndResolving() {
+        var binding = new UserOauthEntity();
+        binding.setId(50L);
+        binding.setPlatformUid(60L);
+        var tokens = mock(BangumiOAuthTokenService.class);
+        when(tokens.findBangumiOauth(anyLong())).thenReturn(binding);
+        var lock = new CollectionWriteLock(dataSource);
+        var tasks = new CollectionSyncTaskService(syncTasks, syncItems, lock, tokens, mock(CollectionSyncEvents.class));
+        var executor = mock(CollectionSyncItemExecutor.class);
+        var client = mock(BangumiClient.class);
+        var runner = new UserBgmCollectionSyncRunner(syncTasks, syncItems, mapper, tasks, executor, lock,
+                mock(BangumiOAuthExecutor.class), client);
+        var jdbc = new JdbcTemplate(dataSource);
+        for (var phase : List.of(CollectionSyncPhase.APPLYING, CollectionSyncPhase.RESOLVING)) {
+            long id = 110L + phase.ordinal();
+            jdbc.update("""
+                    INSERT INTO user_bgm_collection_sync_task
+                        (id,user_id,subject_type,bgm_account_uid,oauth_id,request_id,status,phase,conflict_count)
+                    VALUES (?,?,2,60,50,'in-progress','RUNNING',?,1)
+                    """, id, id, phase.name());
+            runner.runTask(id);
+            assertEquals(CollectionSyncTaskErrorCode.SYNC_RETRY_REQUIRED, syncTasks.selectById(id).getErrorCode());
+            jdbc.update("UPDATE user_bgm_collection_sync_task SET heartbeat_at = NOW() - INTERVAL 2 MINUTE WHERE id=?", id);
+            runner.recover();
+            var failed = syncTasks.selectById(id);
+            assertEquals(BgmCollectionSyncStatus.FAILED, failed.getStatus());
+            assertEquals(0, tasks.toStatus(failed).getPendingConflictCount());
+        }
+        verifyNoInteractions(executor, client);
     }
 
     @Test

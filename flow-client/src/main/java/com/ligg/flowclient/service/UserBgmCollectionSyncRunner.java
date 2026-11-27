@@ -21,6 +21,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 
@@ -28,6 +29,8 @@ import java.util.List;
 @RequiredArgsConstructor
 @Slf4j
 public class UserBgmCollectionSyncRunner {
+    private static final int PAGE_SIZE = 50;
+
     private final CollectionSyncTaskMapper taskMapper;
     private final CollectionSyncConflictMapper items;
     private final UserBgmCollectionMapper collections;
@@ -48,56 +51,47 @@ public class UserBgmCollectionSyncRunner {
 
     @Async("bgmCollectionSyncExecutor")
     public void runTask(Long taskId) {
-        run(taskId);
+        run(taskMapper.selectById(taskId));
     }
 
     @Scheduled(initialDelayString = "${anime-flow.collection-sync.initial-delay-ms:60000}",
             fixedDelayString = "${anime-flow.collection-sync.retry-delay-ms:60000}")
     public void recover() {
-        for (var task : taskMapper.selectRecoverable()) run(task.getId());
+        var now = LocalDateTime.now();
+        for (var task : taskMapper.selectRecoverable(now, now.minusSeconds(backoffSeconds(1)))) run(task);
     }
 
-    private void run(Long taskId) {
-        var candidate = taskMapper.selectById(taskId);
+    private void run(CollectionSyncTaskEntity candidate) {
         if (candidate == null) return;
+        Long taskId = candidate.getId();
         try {
             // Connection-owned lock: process death releases it, and another instance can recover immediately.
             locks.execute(candidate.getUserId(), -1, () -> {
                 var task = taskMapper.selectById(taskId);
-                if (task == null || List.of(BgmCollectionSyncStatus.SUCCESS, BgmCollectionSyncStatus.CANCELLED)
-                        .contains(task.getStatus())) return null;
+                if (task == null || task.getStatus().isTerminal()) return null;
+                if (task.getErrorCode() == CollectionSyncTaskErrorCode.SYNC_RETRY_REQUIRED
+                        && task.getStatus() == BgmCollectionSyncStatus.PARTIAL_FAILED
+                        && task.getHeartbeatAt() != null
+                        && task.getHeartbeatAt().plusSeconds(backoffSeconds(1)).isAfter(LocalDateTime.now())) return null;
                 try {
                     tasks.requireBinding(task);
                     if (CollectionSyncPhase.SCANNING == task.getPhase()) scan(task);
                     long lastProgress = System.nanoTime();
-                    for (var item : tasks.allItems(taskId)) {
-                        if (CollectionSyncFailurePolicy.isTerminal(item)) continue;
-                        // 退避窗口内不重复请求：没有这一步，失败明细会随着 60s 调度被原样重放。
-                        if (item.getNextRetryAt() != null
-                                && item.getNextRetryAt().isAfter(LocalDateTime.now())) continue;
-                        tasks.requireBinding(task);
+                    for (var item : items.selectRunnable(taskId, LocalDateTime.now())) {
                         try {
                             executor.execute(task, item);
                         } catch (Exception e) {
                             tasks.requireBinding(task);
                             recordItemFailure(taskId, task, item, e);
                         }
-                        heartbeat(task);
                         if (System.nanoTime() - lastProgress >= 1_000_000_000L) {
                             tasks.summarize(task);
                             lastProgress = System.nanoTime();
                         }
                     }
-                    tasks.summarize(task);
+                    tasks.finishPass(task);
                 } catch (Exception e) {
-                    taskMapper.updateWithStatusVersion(new LambdaUpdateWrapper<CollectionSyncTaskEntity>()
-                            .eq(CollectionSyncTaskEntity::getId, taskId)
-                            .ne(CollectionSyncTaskEntity::getStatus, BgmCollectionSyncStatus.CANCELLED)
-                            .set(CollectionSyncTaskEntity::getStatus, BgmCollectionSyncStatus.PARTIAL_FAILED)
-                            .set(CollectionSyncTaskEntity::getErrorCode, CollectionSyncTaskErrorCode.SYNC_RETRY_REQUIRED)
-                            .set(CollectionSyncTaskEntity::getHeartbeatAt, LocalDateTime.now()));
-                    tasks.changed(task.getUserId());
-                    log.warn("收藏同步任务待恢复 taskId={} error={}", taskId, e.getClass().getSimpleName());
+                    recordTaskFailure(task, e);
                 }
                 return null;
             });
@@ -105,6 +99,25 @@ public class UserBgmCollectionSyncRunner {
             // Another instance owns this task. Its connection lock must not be released by us.
             log.debug("收藏任务由其他执行器持有 taskId={}", taskId);
         }
+    }
+
+    private void recordTaskFailure(CollectionSyncTaskEntity task, Exception error) {
+        // 任务级重试标记保留到当前阶段完成；逐条失败仍使用独立的明细重试计数。
+        boolean exhausted = task.getErrorCode() == CollectionSyncTaskErrorCode.SYNC_RETRY_REQUIRED;
+        var now = LocalDateTime.now();
+        int updated = taskMapper.updateWithStatusVersion(new LambdaUpdateWrapper<CollectionSyncTaskEntity>()
+                .eq(CollectionSyncTaskEntity::getId, task.getId())
+                .notIn(CollectionSyncTaskEntity::getStatus, BgmCollectionSyncStatus.CANCELLED,
+                        BgmCollectionSyncStatus.SUCCESS, BgmCollectionSyncStatus.FAILED)
+                .set(CollectionSyncTaskEntity::getStatus, exhausted ? BgmCollectionSyncStatus.FAILED
+                        : BgmCollectionSyncStatus.PARTIAL_FAILED)
+                .set(CollectionSyncTaskEntity::getErrorCode, exhausted ? null : CollectionSyncTaskErrorCode.SYNC_RETRY_REQUIRED)
+                .set(CollectionSyncTaskEntity::getFinishedAt, exhausted ? now : null)
+                .set(CollectionSyncTaskEntity::getHeartbeatAt, now));
+        if (updated == 0) return;
+        tasks.changed(task.getUserId());
+        log.warn("收藏同步任务失败 taskId={} phase={} retryExhausted={} error={}",
+                task.getId(), task.getPhase(), exhausted, error.getClass().getSimpleName());
     }
 
     /**
@@ -129,11 +142,6 @@ public class UserBgmCollectionSyncRunner {
                 .set(CollectionSyncConflictEntity::getErrorCode, errorCode)
                 .set(CollectionSyncConflictEntity::getRetryCount, attempt)
                 .set(CollectionSyncConflictEntity::getNextRetryAt, nextRetryAt));
-        // 让本轮后续统计看到最新状态，避免同一轮里重复统计为待重试。
-        item.setStatus(CollectionSyncItemStatus.FAILED);
-        item.setErrorCode(errorCode);
-        item.setRetryCount(attempt);
-        item.setNextRetryAt(nextRetryAt);
         if (terminal) {
             log.warn("收藏同步明细终止 taskId={} itemId={} subjectId={} reason={} attempt={} error={}",
                     taskId, item.getId(), item.getSubjectId(), errorCode, attempt, error.getClass().getSimpleName());
@@ -158,15 +166,22 @@ public class UserBgmCollectionSyncRunner {
                 .ne(CollectionSyncTaskEntity::getStatus, BgmCollectionSyncStatus.CANCELLED)
                 .set(CollectionSyncTaskEntity::getStatus, BgmCollectionSyncStatus.RUNNING)
                 .set(CollectionSyncTaskEntity::getStartedAt, LocalDateTime.now()));
+        // 重扫从第一页开始，清除上次未应用的计划，避免旧快照混入本轮同步。
+        items.delete(new LambdaQueryWrapper<CollectionSyncConflictEntity>()
+                .eq(CollectionSyncConflictEntity::getTaskId, task.getId())
+                .eq(CollectionSyncConflictEntity::getStatus, CollectionSyncItemStatus.PLANNED));
         tasks.changed(task.getUserId());
         // 已取消（逻辑删除）的收藏不参与双向同步：既不导入远端，也不作为本地上传。
         var localRows = collections.selectList(new LambdaQueryWrapper<UserBgmCollectionEntity>()
+                .select(UserBgmCollectionEntity::getSubjectId, UserBgmCollectionEntity::getType)
                 .eq(UserBgmCollectionEntity::getUserId, task.getUserId())
                 .eq(UserBgmCollectionEntity::getSubjectType, task.getSubjectType()));
-        var cancelled = new HashSet<Integer>();
+        var excluded = new HashSet<Integer>();
+        var plannedSubjects = new HashSet<Integer>();
+        var batch = new ArrayList<CollectionSyncConflictEntity>(PAGE_SIZE);
         for (var row : localRows) {
             if (Integer.valueOf(UserBgmCollectionEntity.TYPE_CANCELLED).equals(row.getType())) {
-                cancelled.add(row.getSubjectId());
+                excluded.add(row.getSubjectId());
             }
         }
         // No formal collection changes until all five categories have been read successfully.
@@ -176,7 +191,7 @@ public class UserBgmCollectionSyncRunner {
             while (true) {
                 var binding = tasks.requireBinding(task);
                 int pageOffset = offset, collectionType = type;
-                var page = oauth.execute(binding, token -> client.getMeCollections(token, task.getSubjectType(), collectionType, 50, pageOffset));
+                var page = oauth.execute(binding, token -> client.getMeCollections(token, task.getSubjectType(), collectionType, PAGE_SIZE, pageOffset));
                 tasks.requireBinding(task);
                 if (page == null || page.getData() == null) throw new IllegalStateException("收藏分页响应无效");
                 if (page.getData().isEmpty()) {
@@ -186,64 +201,69 @@ public class UserBgmCollectionSyncRunner {
                 }
                 int added = 0;
                 for (var remote : page.getData()) {
-                    if (remote == null || remote.getId() == null || !task.getSubjectType().equals(remote.getType())
-                            || (remote.getInterest() != null && (remote.getInterest().getType() == null
-                            || remote.getInterest().getType() < 1 || remote.getInterest().getType() > 5)))
+                    if (remote == null || remote.getId() == null || remote.getType() == null)
                         throw new IllegalStateException("收藏分页条目无效");
                     if (seen.add(remote.getId())) added++;
-                    if (cancelled.contains(remote.getId())) continue;
-                    stage(task, remote.getId(), remote.getNameCN() == null ? remote.getName() : remote.getNameCN(),
-                            remote.getImages() == null ? null : remote.getImages().getLarge(), executor.scanSnapshot(remote));
+                    if (!task.getSubjectType().equals(remote.getType())) {
+                        if (excluded.add(remote.getId())) {
+                            log.warn("收藏扫描跳过大类不符条目 taskId={} subjectId={} expectedType={} actualType={}",
+                                    task.getId(), remote.getId(), task.getSubjectType(), remote.getType());
+                        }
+                        if (plannedSubjects.remove(remote.getId())) {
+                            batch.removeIf(item -> remote.getId().equals(item.getSubjectId()));
+                            items.delete(new LambdaQueryWrapper<CollectionSyncConflictEntity>()
+                                    .eq(CollectionSyncConflictEntity::getTaskId, task.getId())
+                                    .eq(CollectionSyncConflictEntity::getSubjectId, remote.getId())
+                                    .eq(CollectionSyncConflictEntity::getStatus, CollectionSyncItemStatus.PLANNED));
+                        }
+                        continue;
+                    }
+                    if (remote.getInterest() != null && (remote.getInterest().getType() == null
+                            || remote.getInterest().getType() < 1 || remote.getInterest().getType() > 5))
+                        throw new IllegalStateException("收藏分页条目无效");
+                    if (excluded.contains(remote.getId())) continue;
+                    var plan = new CollectionSyncConflictEntity();
+                    plan.setSubjectId(remote.getId());
+                    plan.setSubjectName(remote.getNameCN() == null ? remote.getName() : remote.getNameCN());
+                    plan.setSubjectImage(remote.getImages() == null ? null : remote.getImages().getLarge());
+                    plan.setScanSnapshot(executor.scanSnapshot(remote));
+                    batch.add(plan);
+                    plannedSubjects.add(remote.getId());
                 }
                 if (added == 0) throw new IllegalStateException("收藏分页未前进");
+                writePlan(task, batch);
                 offset += page.getData().size();
                 heartbeat(task);
                 // Preserve the pre-refactor visible progress boundary for SSE clients.
                 tasks.changed(task.getUserId());
                 if (page.getTotal() != null && offset >= page.getTotal()) break;
-                if (page.getTotal() == null && page.getData().size() < 50) break;
+                if (page.getTotal() == null && page.getData().size() < PAGE_SIZE) break;
             }
         }
-        // Full union: 未被取消的本地收藏才会进入计划，本地条目始终不会被自动删除。
+        // 排除已取消和大类不符的条目；同步不会删除本地收藏。
         for (var row : localRows) {
-            if (cancelled.contains(row.getSubjectId())) continue;
-            stage(task, row.getSubjectId(), null, null, null);
+            if (excluded.contains(row.getSubjectId()) || !plannedSubjects.add(row.getSubjectId())) continue;
+            var plan = new CollectionSyncConflictEntity();
+            plan.setSubjectId(row.getSubjectId());
+            batch.add(plan);
+            if (batch.size() == PAGE_SIZE) writePlan(task, batch);
         }
+        writePlan(task, batch);
         tasks.requireBinding(task);
         taskMapper.updateWithStatusVersion(new LambdaUpdateWrapper<CollectionSyncTaskEntity>()
                 .eq(CollectionSyncTaskEntity::getId, task.getId())
                 .ne(CollectionSyncTaskEntity::getStatus, BgmCollectionSyncStatus.CANCELLED)
                 .set(CollectionSyncTaskEntity::getPhase, CollectionSyncPhase.APPLYING)
                 .set(CollectionSyncTaskEntity::getErrorCode, null));
-        tasks.changed(task.getUserId());
         task.setPhase(CollectionSyncPhase.APPLYING);
+        task.setErrorCode(null);
+        tasks.changed(task.getUserId());
     }
 
-    private void stage(CollectionSyncTaskEntity task, int subjectId, String name, String image, String snapshot) {
-        var existing = items.selectOne(new LambdaQueryWrapper<CollectionSyncConflictEntity>()
-                .eq(CollectionSyncConflictEntity::getTaskId, task.getId())
-                .eq(CollectionSyncConflictEntity::getSubjectId, subjectId));
-        if (existing != null) {
-            // A restarted scan must replace an earlier partial scan's snapshot.
-            if (snapshot != null) {
-                items.update(null, new LambdaUpdateWrapper<CollectionSyncConflictEntity>()
-                        .eq(CollectionSyncConflictEntity::getId, existing.getId())
-                        .eq(CollectionSyncConflictEntity::getStatus, CollectionSyncItemStatus.PLANNED)
-                        .set(CollectionSyncConflictEntity::getScanSnapshot, snapshot));
-            }
-            return;
-        }
-        var item = new CollectionSyncConflictEntity();
-        item.setTaskId(task.getId());
-        item.setUserId(task.getUserId());
-        item.setSubjectType(task.getSubjectType());
-        item.setSubjectId(subjectId);
-        item.setSubjectName(name);
-        item.setSubjectImage(image);
-        item.setScanSnapshot(snapshot);
-        item.setStatus(CollectionSyncItemStatus.PLANNED);
-        item.setConflictVersion(0L);
-        items.insert(item);
+    private void writePlan(CollectionSyncTaskEntity task, List<CollectionSyncConflictEntity> batch) {
+        if (batch.isEmpty()) return;
+        items.upsertPlan(task, batch);
+        batch.clear();
     }
 
     private void heartbeat(CollectionSyncTaskEntity task) {

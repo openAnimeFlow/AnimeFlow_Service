@@ -69,16 +69,19 @@ public class CollectionSyncItemExecutor {
         if (selectedType < 1 || selectedType > 5) throw new IllegalArgumentException("收藏分类无效");
         locks.execute(userId, -1, () -> {
             var task = tasks.owned(userId, taskId);
-            tasks.requireBinding(task);
+            boolean taskFailed = BgmCollectionSyncStatus.FAILED == task.getStatus();
+            if (!taskFailed) tasks.requireBinding(task);
             var item = items.selectById(itemId);
             if (item == null || !Objects.equals(item.getTaskId(), taskId) || !Objects.equals(item.getUserId(), userId))
                 throw new IllegalArgumentException("冲突不存在");
             return locks.execute(userId, item.getSubjectId(), () -> {
-                // 重放已经接受的相同决策是安全的，即使之前的响应已经丢失。
-                if (Objects.equals(item.getConflictVersion(), version)
-                        && Objects.equals(item.getSelectedType(), selectedType)
-                        && List.of(CollectionSyncItemStatus.RESOLUTION_PENDING, CollectionSyncItemStatus.APPLY_PENDING,
-                        CollectionSyncItemStatus.FAILED, CollectionSyncItemStatus.DONE).contains(item.getStatus()))
+                boolean sameDecision = Objects.equals(item.getConflictVersion(), version)
+                        && Objects.equals(item.getSelectedType(), selectedType);
+                // 失败任务仍可确认已完成的决议，且无需访问 Bangumi。
+                if (sameDecision && CollectionSyncItemStatus.DONE == item.getStatus()) return null;
+                if (taskFailed) throw new IllegalArgumentException("同步任务已结束，请重新发起同步");
+                if (sameDecision && List.of(CollectionSyncItemStatus.RESOLUTION_PENDING,
+                        CollectionSyncItemStatus.APPLY_PENDING, CollectionSyncItemStatus.FAILED).contains(item.getStatus()))
                     return null;
                 if (CollectionSyncItemStatus.CONFLICT != item.getStatus()
                         || !Objects.equals(item.getConflictVersion(), version))

@@ -26,9 +26,7 @@ public interface UserBgmCollectionMapper extends BaseMapper<UserBgmCollectionEnt
             JOIN user_bgm_collection_sync_task t ON t.id = i.task_id
             WHERE i.user_id = #{userId} AND i.subject_id = #{subjectId}
               AND i.status IN ('CONFLICT', 'RESOLUTION_PENDING', 'APPLY_PENDING', 'FAILED')
-              AND t.status NOT IN ('CANCELLED', 'SUCCESS')
-              AND NOT (t.status = 'FAILED' AND i.status = 'FAILED'
-                       AND COALESCE(i.error_code, '') = 'BANGUMI_COMMENT_UNSUPPORTED')
+              AND t.status IN ('QUEUED', 'RUNNING', 'WAITING_CONFLICT', 'PARTIAL_FAILED')
             """)
     long countBlockedSyncItems(@Param("userId") Long userId, @Param("subjectId") int subjectId);
 

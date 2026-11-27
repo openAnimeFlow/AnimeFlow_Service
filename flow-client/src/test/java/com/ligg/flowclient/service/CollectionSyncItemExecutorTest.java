@@ -6,6 +6,7 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import tools.jackson.databind.ObjectMapper;
 import com.ligg.api.bangumiapi.BangumiClient;
 import com.ligg.common.entity.*;
+import com.ligg.common.statuenum.BgmCollectionSyncStatus;
 import com.ligg.common.statuenum.CollectionSyncItemStatus;
 import com.ligg.common.statuenum.CollectionSyncOperation;
 import com.ligg.common.thirdparty.bangumi.request.UpdateCollectionBody;
@@ -186,6 +187,25 @@ class CollectionSyncItemExecutorTest {
         service.resolve(10L,1L,2L,version,type); // response loss is idempotent.
         verify(client,times(1)).updateCollection(anyString(),anyInt(),any());
     }
+
+    @Test void failedTaskAllowsOnlyMatchingCompletedDecisionReplay() {
+        task.setStatus(BgmCollectionSyncStatus.FAILED);
+        item.setStatus(CollectionSyncItemStatus.DONE);
+        item.setOperation(CollectionSyncOperation.RESOLVE);
+        item.setConflictVersion(1L);
+        item.setSelectedType(3);
+        assertDoesNotThrow(() -> service.resolve(10L, 1L, 2L, 1L, 3));
+        assertThrows(IllegalArgumentException.class, () -> service.resolve(10L, 1L, 2L, 0L, 3));
+        assertThrows(IllegalArgumentException.class, () -> service.resolve(10L, 1L, 2L, 1L, 4));
+
+        item.setStatus(CollectionSyncItemStatus.RESOLUTION_PENDING);
+        assertThrows(IllegalArgumentException.class, () -> service.resolve(10L, 1L, 2L, 1L, 3));
+        verify(items, times(4)).selectById(2L);
+        verifyNoMoreInteractions(items);
+        verify(tasks, never()).requireBinding(task);
+        verifyNoInteractions(taskMapper, collections, oauth, client, tx);
+    }
+
     @Test void reorderedTagsAfterPutCompleteResolution() {
         row.setPendingPayload("{\"tags\":[\"B\",\"A\"]}");
         remote.getInterest().setTags(java.util.List.of("A", "B"));

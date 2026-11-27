@@ -120,7 +120,7 @@ public class CollectionSyncTaskService {
 
     public List<CollectionConflictVo> conflicts(Long userId, Long taskId, int offset, int limit) {
         var task = owned(userId, taskId);
-        if (BgmCollectionSyncStatus.CANCELLED == task.getStatus()) return List.of();
+        if (task.getStatus().isTerminal()) return List.of();
         requireBinding(task);
         return items.selectConflicts(userId, taskId, Math.min(Math.max(limit,1),100), Math.max(offset,0))
                 .stream().map(item -> {
@@ -169,9 +169,7 @@ public class CollectionSyncTaskService {
         }
         for (Long taskId : affectedTaskIds) {
             var task = tasks.selectById(taskId);
-            if (task == null
-                    || List.of(BgmCollectionSyncStatus.CANCELLED, BgmCollectionSyncStatus.SUCCESS)
-                    .contains(task.getStatus())) {
+            if (task == null || task.getStatus().isTerminal()) {
                 continue;
             }
             if (!sameBinding(task, tokens.findBangumiOauth(task.getUserId()))) {
@@ -183,31 +181,37 @@ public class CollectionSyncTaskService {
         }
     }
 
-    public List<CollectionSyncConflictEntity> allItems(Long taskId) {
-        return items.selectList(new LambdaQueryWrapper<CollectionSyncConflictEntity>()
-                .eq(CollectionSyncConflictEntity::getTaskId, taskId)
-                .orderByAsc(CollectionSyncConflictEntity::getId));
+    public void summarize(CollectionSyncTaskEntity task) {
+        summarize(task, false);
     }
 
-    public void summarize(CollectionSyncTaskEntity task) {
+    void finishPass(CollectionSyncTaskEntity task) {
+        summarize(task, true);
+    }
+
+    private void summarize(CollectionSyncTaskEntity task, boolean passCompleted) {
         requireBinding(task);
-        var rows = allItems(task.getId());
-        int conflicts = 0, failed = 0, retryableFailed = 0;
+        int total = 0, conflicts = 0, failed = 0, retryableFailed = 0;
         int pending = 0, imported = 0, uploaded = 0, unchanged = 0, resolved = 0;
-        for (var row : rows) {
-            if (CollectionSyncItemStatus.CONFLICT == row.getStatus()) conflicts++;
-            else if (CollectionSyncItemStatus.FAILED == row.getStatus()) {
-                failed++;
-                // 终态失败（条目已被上游删除、重试耗尽）不再算“待恢复”
-                if (!CollectionSyncFailurePolicy.isPermanentErrorCode(row.getErrorCode())) retryableFailed++;
-            } else if (CollectionSyncItemStatus.DONE != row.getStatus()) pending++;
-            else {
-                switch (row.getOperation()) {
-                    case IMPORT -> imported++;
-                    case UPLOAD -> uploaded++;
-                    case RESOLVE -> resolved++;
-                    default -> unchanged++;
+        for (var group : items.countByResult(task.getId())) {
+            int count = group.itemCount();
+            total += count;
+            switch (group.status()) {
+                case CONFLICT -> conflicts += count;
+                case FAILED -> {
+                    failed += count;
+                    if (!CollectionSyncFailurePolicy.isPermanentErrorCode(group.errorCode())) retryableFailed += count;
                 }
+                case DONE -> {
+                    switch (group.operation()) {
+                        case IMPORT -> imported += count;
+                        case UPLOAD -> uploaded += count;
+                        case RESOLVE -> resolved += count;
+                        case UNCHANGED -> unchanged += count;
+                        case null -> unchanged += count;
+                    }
+                }
+                default -> pending += count;
             }
         }
         BgmCollectionSyncStatus status = pending > 0 ? BgmCollectionSyncStatus.RUNNING
@@ -215,12 +219,14 @@ public class CollectionSyncTaskService {
                 : retryableFailed > 0 ? BgmCollectionSyncStatus.PARTIAL_FAILED
                 : failed > 0 ? BgmCollectionSyncStatus.FAILED
                 : BgmCollectionSyncStatus.SUCCESS;
-        boolean terminal = BgmCollectionSyncStatus.SUCCESS == status || BgmCollectionSyncStatus.FAILED == status;
+        boolean terminal = status.isTerminal();
         tasks.updateWithStatusVersion(new LambdaUpdateWrapper<CollectionSyncTaskEntity>()
                 .eq(CollectionSyncTaskEntity::getId, task.getId())
-                .ne(CollectionSyncTaskEntity::getStatus, BgmCollectionSyncStatus.CANCELLED)
+                .notIn(CollectionSyncTaskEntity::getStatus, BgmCollectionSyncStatus.CANCELLED,
+                        BgmCollectionSyncStatus.SUCCESS, BgmCollectionSyncStatus.FAILED)
                 .set(CollectionSyncTaskEntity::getStatus, status)
-                .set(CollectionSyncTaskEntity::getTotalCount, rows.size())
+                .set(passCompleted || terminal, CollectionSyncTaskEntity::getErrorCode, null)
+                .set(CollectionSyncTaskEntity::getTotalCount, total)
                 .set(CollectionSyncTaskEntity::getImportedCount, imported)
                 .set(CollectionSyncTaskEntity::getUploadedCount, uploaded)
                 .set(CollectionSyncTaskEntity::getUnchangedCount, unchanged)
@@ -266,15 +272,15 @@ public class CollectionSyncTaskService {
         vo.setPhase(task.getPhase() == null ? null : task.getPhase().name());
         vo.setTotalCount(task.getTotalCount()); vo.setImportedCount(task.getImportedCount());
         vo.setUploadedCount(task.getUploadedCount()); vo.setUnchangedCount(task.getUnchangedCount());
-        // Cancelled tasks keep their history, but those conflicts no longer block a new sync.
-        vo.setPendingConflictCount(task.getStatus() == BgmCollectionSyncStatus.CANCELLED ? 0 : zero(task.getConflictCount()));
+        vo.setPendingConflictCount(task.getStatus().isTerminal() ? 0 : zero(task.getConflictCount()));
         vo.setFailedCount(task.getFailedCount());
         vo.setStatusVersion(task.getStatusVersion());
         vo.setSyncedCount(zero(task.getImportedCount())+zero(task.getUploadedCount())
                 +zero(task.getUnchangedCount())+zero(task.getResolvedCount()));
         if (CollectionSyncPhase.SCANNING == task.getPhase()) {
             // 扫描五个远端列表时，继续展示重构前的进度信息。
-            vo.setScannedCount(allItems(task.getId()).size());
+            vo.setScannedCount(items.selectCount(new LambdaQueryWrapper<CollectionSyncConflictEntity>()
+                    .eq(CollectionSyncConflictEntity::getTaskId, task.getId())).intValue());
         } else {
             vo.setScannedCount(0);
         }

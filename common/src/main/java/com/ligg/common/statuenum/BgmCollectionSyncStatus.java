@@ -11,5 +11,9 @@ public enum BgmCollectionSyncStatus {
     PARTIAL_FAILED,
     SUCCESS,
     FAILED,
-    CANCELLED
+    CANCELLED;
+
+    public boolean isTerminal() {
+        return this == SUCCESS || this == FAILED || this == CANCELLED;
+    }
 }
