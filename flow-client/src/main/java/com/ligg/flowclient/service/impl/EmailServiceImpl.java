@@ -14,6 +14,7 @@ import jakarta.mail.MessagingException;
 import jakarta.mail.internet.AddressException;
 import jakarta.mail.internet.InternetAddress;
 import jakarta.mail.internet.MimeMessage;
+import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.NonNull;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
@@ -30,6 +31,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Year;
 
+@Slf4j
 @Service
 public class EmailServiceImpl implements EmailService {
 
@@ -68,7 +70,9 @@ public class EmailServiceImpl implements EmailService {
             helper.setSubject("【AnimeFlow】邮箱验证码");
             helper.setText(renderVerificationEmail(code, expireMinutes), true);
             mailSender.send(message);
-            return message.getMessageID();
+            String messageId = message.getMessageID();
+            log.info("验证码邮件已提交至 SMTP 服务器，Message-ID={}", messageId);
+            return messageId;
         } catch (MailException | MessagingException | IOException e) {
             throw new EmailSendException("请稍后再试", e);
         }
