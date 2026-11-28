@@ -16,6 +16,8 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 
+import java.time.Duration;
+
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -63,8 +65,7 @@ class UserServiceImplTest {
         verify(valueOperations).set(
                 "animeflow:account:password-change:cooldown:42",
                 "1",
-                12 * 60 * 60,
-                java.util.concurrent.TimeUnit.SECONDS);
+                Duration.ofHours(12));
     }
 
     @Test
