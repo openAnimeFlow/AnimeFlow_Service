@@ -33,6 +33,7 @@ import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.*;
 import tools.jackson.databind.ObjectMapper;
 
+import java.time.Duration;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -90,7 +91,7 @@ public class BangumiController {
         SeasonCalendarVo vo = cacheService.getOrLoad(
                 cacheKey,
                 SeasonCalendarVo.class,
-                BangumiConstants.BANGUMI_SEASON_CALENDAR_CACHE_TTL_SECONDS,
+                Duration.ofSeconds(BangumiConstants.BANGUMI_SEASON_CALENDAR_CACHE_TTL_SECONDS),
                 "获取季番周表超时，请稍后重试",
                 "获取季番周表被中断",
                 () -> bangumiService.getSeasonCalendar(false, targetYear, targetMonth, useImageCdn),
@@ -122,7 +123,7 @@ public class BangumiController {
             TrendingSubjectsVo vo = cacheService.getOrLoad(
                     cacheKey,
                     TrendingSubjectsVo.class,
-                    BangumiConstants.BANGUMI_TRENDING_CACHE_TTL_SECONDS,
+                    Duration.ofSeconds(BangumiConstants.BANGUMI_TRENDING_CACHE_TTL_SECONDS),
                     "获取趋势条目超时，请稍后重试",
                     "获取趋势条目被中断",
                     loader,
@@ -162,7 +163,7 @@ public class BangumiController {
             String keyInput = limit + ":" + offset + ":" + useImageCdn + ":"
                     + SEARCH_CACHE_KEY_MAPPER.writeValueAsString(body);
             String cacheKey = "animeflow:bangumi:search-subjects:v1:" + sha256(keyInput);
-            vo = cacheService.getOrLoad(cacheKey, SubjectsVo.class, 30,
+            vo = cacheService.getOrLoad(cacheKey, SubjectsVo.class, Duration.ofSeconds(30),
                     "搜索条目超时，请稍后重试", "搜索条目被中断", loader);
         } else {
             vo = loader.get();
@@ -213,7 +214,7 @@ public class BangumiController {
         CharacterDetailVo vo = cacheService.getOrLoad(
                 cacheKey,
                 CharacterDetailVo.class,
-                BangumiConstants.BANGUMI_CHARACTER_DETAIL_CACHE_TTL_SECONDS,
+                Duration.ofSeconds(BangumiConstants.BANGUMI_CHARACTER_DETAIL_CACHE_TTL_SECONDS),
                 "获取角色详情超时，请稍后重试",
                 "获取角色详情被中断",
                 () -> {
@@ -259,7 +260,7 @@ public class BangumiController {
             CharacterCommentsVo vo = cacheService.getOrLoad(
                     cacheKey,
                     CharacterCommentsVo.class,
-                    BangumiConstants.BANGUMI_CHARACTER_COMMENTS_CACHE_TTL_SECONDS,
+                    Duration.ofSeconds(BangumiConstants.BANGUMI_CHARACTER_COMMENTS_CACHE_TTL_SECONDS),
                     "获取角色吐槽超时，请稍后重试",
                     "获取角色吐槽被中断",
                     loader,
@@ -316,7 +317,7 @@ public class BangumiController {
             CharacterCastsVo vo = cacheService.getOrLoad(
                     cacheKey,
                     CharacterCastsVo.class,
-                    BangumiConstants.BANGUMI_CHARACTER_CASTS_CACHE_TTL_SECONDS,
+                    Duration.ofSeconds(BangumiConstants.BANGUMI_CHARACTER_CASTS_CACHE_TTL_SECONDS),
                     "获取角色出演作品超时，请稍后重试",
                     "获取角色出演作品被中断",
                     loader,
@@ -342,7 +343,7 @@ public class BangumiController {
                 + (useImageCdn ? "" : ":original");
         EpisodeCommentDto[] comments = cacheService.getOrLoad(
                 cacheKey, CacheService.lockKey(cacheKey), EpisodeCommentDto[].class,
-                BangumiConstants.BANGUMI_EPISODE_COMMENTS_CACHE_TTL_SECONDS,
+                Duration.ofSeconds(BangumiConstants.BANGUMI_EPISODE_COMMENTS_CACHE_TTL_SECONDS),
                 "获取章节评论超时，请稍后重试", "获取章节评论被中断",
                 () -> {
                     List<EpisodeCommentDto> result = bangumiClient.getEpisodeComments(episodeId);

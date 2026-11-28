@@ -23,6 +23,7 @@ import org.springframework.beans.BeanUtils;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
+import java.time.Duration;
 import java.util.function.Supplier;
 
 @Slf4j
@@ -49,7 +50,7 @@ public class BgmUserController {
         UserProfileVo vo = cacheService.getOrLoad(
                 cacheKey,
                 UserProfileVo.class,
-                BangumiConstants.BANGUMI_USER_PROFILE_CACHE_TTL_SECONDS,
+                Duration.ofSeconds(BangumiConstants.BANGUMI_USER_PROFILE_CACHE_TTL_SECONDS),
                 "获取用户资料超时，请稍后重试",
                 "获取用户资料被中断",
                 () -> {
@@ -75,7 +76,7 @@ public class BgmUserController {
         BgmUserStatisticsVo vo = cacheService.getOrLoad(
                 cacheKey,
                 BgmUserStatisticsVo.class,
-                BangumiConstants.BANGUMI_USER_STATISTICS_CACHE_TTL_SECONDS,
+                Duration.ofSeconds(BangumiConstants.BANGUMI_USER_STATISTICS_CACHE_TTL_SECONDS),
                 "获取用户统计超时，请稍后重试",
                 "获取用户统计被中断",
                 () -> bgmUserPageHtmlParser.parseUserStatistics(bgmTvClient.fetchUserPage(username)),
@@ -119,7 +120,7 @@ public class BgmUserController {
             UserCollectionsVo vo = cacheService.getOrLoad(
                     cacheKey,
                     UserCollectionsVo.class,
-                    BangumiConstants.BANGUMI_USER_COLLECTIONS_CACHE_TTL_SECONDS,
+                    Duration.ofSeconds(BangumiConstants.BANGUMI_USER_COLLECTIONS_CACHE_TTL_SECONDS),
                     "获取用户收藏超时，请稍后重试",
                     "获取用户收藏被中断",
                     loader,

@@ -26,6 +26,7 @@ import org.springframework.util.StringUtils;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.ThreadLocalRandom;
@@ -180,7 +181,7 @@ public class SubjectsController {
             SubjectCommentsVo vo = cacheService.getOrLoad(
                     cacheKey,
                     SubjectCommentsVo.class,
-                    BangumiConstants.BANGUMI_SUBJECT_COMMENTS_CACHE_TTL_SECONDS,
+                    Duration.ofSeconds(BangumiConstants.BANGUMI_SUBJECT_COMMENTS_CACHE_TTL_SECONDS),
                     "获取条目评论超时，请稍后重试",
                     "获取条目评论被中断",
                     loader,
@@ -270,7 +271,7 @@ public class SubjectsController {
             SubjectsVo vo = cacheService.getOrLoad(
                     cacheKey,
                     SubjectsVo.class,
-                    ttlSeconds,
+                    Duration.ofSeconds(ttlSeconds),
                     "获取条目列表超时，请稍后重试",
                     "获取条目列表被中断",
                     loader,

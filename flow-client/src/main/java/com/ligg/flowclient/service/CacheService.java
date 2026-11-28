@@ -10,8 +10,8 @@ import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.serializer.SerializationException;
 import org.springframework.stereotype.Service;
 
+import java.time.Duration;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.TimeUnit;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 
@@ -53,7 +53,7 @@ public class CacheService {
      *
      * @param cacheKey           Redis 缓存键
      * @param type               缓存值类型，用于安全转型
-     * @param ttlSeconds         写入缓存的过期时间（秒）
+     * @param timeout            写入缓存的有效期
      * @param timeoutMessage     等待锁超时时的异常文案
      * @param interruptedMessage 等待被中断时的异常文案
      * @param loader             缓存未命中且持锁成功时的回源逻辑
@@ -61,11 +61,11 @@ public class CacheService {
     public <T> T getOrLoad(
             String cacheKey,
             Class<T> type,
-            long ttlSeconds,
+            Duration timeout,
             String timeoutMessage,
             String interruptedMessage,
             Supplier<T> loader) {
-        return getOrLoad(cacheKey, lockKey(cacheKey), type, ttlSeconds, timeoutMessage, interruptedMessage, loader);
+        return getOrLoad(cacheKey, lockKey(cacheKey), type, timeout, timeoutMessage, interruptedMessage, loader);
     }
 
     /**
@@ -75,11 +75,11 @@ public class CacheService {
             String cacheKey,
             String lockKey,
             Class<T> type,
-            long ttlSeconds,
+            Duration timeout,
             String timeoutMessage,
             String interruptedMessage,
             Supplier<T> loader) {
-        return getOrLoad(cacheKey, lockKey, type, ttlSeconds, timeoutMessage, interruptedMessage, loader, value -> true,
+        return getOrLoad(cacheKey, lockKey, type, timeout, timeoutMessage, interruptedMessage, loader, value -> true,
                 null);
     }
 
@@ -89,12 +89,12 @@ public class CacheService {
     public <T> T getOrLoad(
             String cacheKey,
             Class<T> type,
-            long ttlSeconds,
+            Duration timeout,
             String timeoutMessage,
             String interruptedMessage,
             Supplier<T> loader,
             Runnable onCacheHit) {
-        return getOrLoad(cacheKey, lockKey(cacheKey), type, ttlSeconds, timeoutMessage, interruptedMessage, loader,
+        return getOrLoad(cacheKey, lockKey(cacheKey), type, timeout, timeoutMessage, interruptedMessage, loader,
                 value -> true, onCacheHit);
     }
 
@@ -105,12 +105,12 @@ public class CacheService {
             String cacheKey,
             String lockKey,
             Class<T> type,
-            long ttlSeconds,
+            Duration timeout,
             String timeoutMessage,
             String interruptedMessage,
             Supplier<T> loader,
             Predicate<T> shouldCache) {
-        return getOrLoad(cacheKey, lockKey, type, ttlSeconds, timeoutMessage, interruptedMessage, loader, shouldCache,
+        return getOrLoad(cacheKey, lockKey, type, timeout, timeoutMessage, interruptedMessage, loader, shouldCache,
                 null);
     }
 
@@ -121,7 +121,7 @@ public class CacheService {
             String cacheKey,
             String lockKey,
             Class<T> type,
-            long ttlSeconds,
+            Duration timeout,
             String timeoutMessage,
             String interruptedMessage,
             Supplier<T> loader,
@@ -159,7 +159,7 @@ public class CacheService {
 
                     T value = loader.get();
                     if (shouldCache.test(value)) {
-                        redisTemplate.opsForValue().set(cacheKey, value, ttlSeconds, TimeUnit.SECONDS);
+                        redisTemplate.opsForValue().set(cacheKey, value, timeout);
                         clearCorruptCooldown(cacheKey);
                     }
                     return value;

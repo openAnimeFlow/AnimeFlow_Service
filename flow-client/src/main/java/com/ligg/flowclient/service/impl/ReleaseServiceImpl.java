@@ -9,6 +9,7 @@ import com.ligg.flowclient.service.ReleaseService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
+import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Collections;
@@ -30,7 +31,7 @@ public class ReleaseServiceImpl implements ReleaseService {
         return cacheService.getOrLoad(
                 LATEST_CACHE_KEY,
                 ProjectReleaseVo.class,
-                LATEST_CACHE_TTL_SECONDS,
+                Duration.ofSeconds(LATEST_CACHE_TTL_SECONDS),
                 "获取最新版本信息超时，请稍后重试",
                 "获取最新版本信息被中断",
                 () -> toVo(githubReleaseClient.getLatestRelease()));
@@ -46,7 +47,7 @@ public class ReleaseServiceImpl implements ReleaseService {
         ProjectReleaseVo[] releases = cacheService.getOrLoad(
                 CACHE_KEY_PREFIX + page,
                 ProjectReleaseVo[].class,
-                CACHE_TTL_SECONDS,
+                Duration.ofSeconds(CACHE_TTL_SECONDS),
                 "获取版本信息超时，请稍后重试",
                 "获取版本信息被中断",
                 () -> githubReleaseClient.getReleases(page).stream()
