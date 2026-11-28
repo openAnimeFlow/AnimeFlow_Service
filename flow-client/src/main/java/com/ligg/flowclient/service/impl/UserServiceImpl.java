@@ -33,6 +33,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Set;
 import java.util.UUID;
@@ -91,6 +92,7 @@ public class UserServiceImpl implements UserService {
 
         UserEntity user = userMapper.selectOne(wrapper);
         if (user == null || !PasswordUtils.verify(loginDto.getPassword(), user.getPassword())) {
+            log.warn("登录失败，邮箱或密码错误: email={}", loginDto.getEmail());
             throw new AuthenticationFailedException();
         }
 
@@ -272,7 +274,7 @@ public class UserServiceImpl implements UserService {
 
     private void markPasswordChangeCooldown(Long userId) {
         String key = Constants.PASSWORD_CHANGE_COOLDOWN_KEY + ':' + userId;
-        redisTemplate.opsForValue().set(key, "1", PASSWORD_CHANGE_COOLDOWN_SECONDS, TimeUnit.SECONDS);
+        redisTemplate.opsForValue().set(key, "1", Duration.ofSeconds(PASSWORD_CHANGE_COOLDOWN_SECONDS));
     }
 
     private void checkPasswordResetDailyLimit(String email) {
@@ -284,7 +286,7 @@ public class UserServiceImpl implements UserService {
 
     private void markPasswordResetDaily(String email) {
         String key = Constants.PASSWORD_RESET_DAILY_KEY + ':' + email;
-        redisTemplate.opsForValue().set(key, "1", DAILY_LIMIT_SECONDS, TimeUnit.SECONDS);
+        redisTemplate.opsForValue().set(key, "1", Duration.ofSeconds(DAILY_LIMIT_SECONDS));
     }
 
     private void checkUserInfoUpdateDailyLimit(Long userId) {
@@ -313,12 +315,12 @@ public class UserServiceImpl implements UserService {
 
     private void markAvatarUpload(Long userId) {
         String key = Constants.AVATAR_UPLOAD_LIMIT_KEY + ':' + userId;
-        redisTemplate.opsForValue().set(key, "1", AVATAR_UPLOAD_INTERVAL_SECONDS, TimeUnit.SECONDS);
+        redisTemplate.opsForValue().set(key, "1", Duration.ofSeconds(AVATAR_UPLOAD_INTERVAL_SECONDS));
     }
 
     private void markUserInfoUpdateDaily(Long userId) {
         String key = Constants.USER_INFO_UPDATE_DAILY_KEY + ':' + userId;
-        redisTemplate.opsForValue().set(key, "1", USER_INFO_UPDATE_INTERVAL_SECONDS, TimeUnit.SECONDS);
+        redisTemplate.opsForValue().set(key, "1", Duration.ofSeconds(USER_INFO_UPDATE_INTERVAL_SECONDS));
     }
 
     private FlowUserVo loadUserVo(Long userId) {
